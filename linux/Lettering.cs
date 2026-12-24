@@ -145,6 +145,8 @@ namespace PixelWeather
                 bool large = size > 53.5f || face != own;
                 double baseline = pad + ascent * size, pen = pad;
                 int across = large ? 8 : 4;
+                // FreeType 2.14.2 and newer do not draw what is over ten times the size they were told.
+                if (large) FT_Set_Pixel_Sizes(face, (uint)Math.Ceiling(size * across), (uint)Math.Ceiling(size * 4));
                 int[] count = new int[cover.Length];
                 uint before = 0;
                 foreach (System.Text.Rune r in text.EnumerateRunes())

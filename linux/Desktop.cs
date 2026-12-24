@@ -10,7 +10,7 @@ namespace PixelWeather
 {
     sealed unsafe partial class WidgetWindow
     {
-        IntPtr window, gc, colours; bool alpha, composited, unmanaged, mapped, ended, bus = true; IntPtr busLine;
+        IntPtr window, gc, colours; bool alpha, composited, unmanaged, mapped, partOfDesktop, ended, bus = true; IntPtr busLine;
         int wakeIn, wakeOut; int tick; double tickAt, watchAt; DateTime seen = DateTime.UtcNow;
         Child menuChild, askChild; bool menuStarts;
         int shapedW; bool shapedAlpha;
@@ -36,10 +36,7 @@ namespace PixelWeather
             X.SetText(window, "WM_CLASS", "STRING", "pixelweather\0PixelWeather\0");
             X.Set(window, "_NET_WM_PID", "CARDINAL", Native.getpid());
             X.Set(window, "WM_PROTOCOLS", "ATOM", (long)X.Atom("WM_DELETE_WINDOW"));
-            // A small helper window: no frame, no taskbar button, and never the keyboard.
-            // Weston, which is what WSL shows its windows with, puts such ones out of sight, so there it is an ordinary one.
-            if (Manager() == "Weston WM") X.Set(window, "_NET_WM_WINDOW_TYPE", "ATOM", (long)X.Atom("_NET_WM_WINDOW_TYPE_NORMAL"));
-            else X.Set(window, "_NET_WM_WINDOW_TYPE", "ATOM", (long)X.Atom("_NET_WM_WINDOW_TYPE_UTILITY"), (long)X.Atom("_NET_WM_WINDOW_TYPE_NORMAL"));
+            manager = Manager();
             X.Set(window, "_MOTIF_WM_HINTS", "_MOTIF_WM_HINTS", 2, 0, 0, 0, 0);
             X.Set(window, "WM_HINTS", "WM_HINTS", 1 | 2, 0, 1, 0, 0, 0, 0, 0, 0);
             X.Set(window, "_NET_WM_USER_TIME", "CARDINAL", 0);
@@ -108,9 +105,22 @@ namespace PixelWeather
         }
 
         // ---- its layer ----
+        string manager;
+        /// <summary>What kind of window it says it is. Without a frame, a taskbar button and the keyboard, whichever it is.</summary>
+        void Kind(bool top)
+        {
+            // GNOME slides from one workspace to the next with whatever is on all of them drawn over every other window,
+            // even what is to stay below. Only the desktop itself stays behind, so there it is a part of that.
+            partOfDesktop = manager == "GNOME Shell" && !top;
+            if (partOfDesktop) X.Set(window, "_NET_WM_WINDOW_TYPE", "ATOM", (long)X.Atom("_NET_WM_WINDOW_TYPE_DESKTOP"));
+            // Weston, which is what WSL shows its windows with, puts small helper windows out of sight, so there it is an ordinary one.
+            else if (manager == "Weston WM") X.Set(window, "_NET_WM_WINDOW_TYPE", "ATOM", (long)X.Atom("_NET_WM_WINDOW_TYPE_NORMAL"));
+            else X.Set(window, "_NET_WM_WINDOW_TYPE", "ATOM", (long)X.Atom("_NET_WM_WINDOW_TYPE_UTILITY"), (long)X.Atom("_NET_WM_WINDOW_TYPE_NORMAL"));
+        }
         void States()
         {
             bool top = (set.OnTop && !fullScreen) || raised;
+            Kind(top);
             X.Set(window, "_NET_WM_STATE", "ATOM", (long)X.Atom(top ? "_NET_WM_STATE_ABOVE" : "_NET_WM_STATE_BELOW"),
                 (long)X.Atom("_NET_WM_STATE_STICKY"), (long)X.Atom("_NET_WM_STATE_SKIP_TASKBAR"), (long)X.Atom("_NET_WM_STATE_SKIP_PAGER"));
             X.Set(window, "_NET_WM_DESKTOP", "CARDINAL", 0xffffffff);
@@ -141,10 +151,12 @@ namespace PixelWeather
             }
             if (unmanaged) return;
             bool top = (set.OnTop && !fullScreen) || raised;
+            Kind(top);
             const long TO_MANAGER = 1 << 19 | 1 << 20;
             X.Send(X.Root, window, "_NET_WM_STATE", TO_MANAGER, 0, (long)X.Atom(top ? "_NET_WM_STATE_BELOW" : "_NET_WM_STATE_ABOVE"), 0, 1);
             X.Send(X.Root, window, "_NET_WM_STATE", TO_MANAGER, 1, (long)X.Atom(top ? "_NET_WM_STATE_ABOVE" : "_NET_WM_STATE_BELOW"), 0, 1);
-            if (top) Native.XRaiseWindow(X.Display, window); else Native.XLowerWindow(X.Display, window);
+            // As a part of the desktop it is under all programs anyway, but has to be over the desktop's icons to be clicked.
+            if (top || partOfDesktop) Native.XRaiseWindow(X.Display, window); else Native.XLowerWindow(X.Display, window);
             Native.XFlush(X.Display);
         }
         bool ShowsDesktop() { return X.First(X.Root, "_NET_SHOWING_DESKTOP", 0) == 1; }
@@ -156,8 +168,9 @@ namespace PixelWeather
         /// <summary>Whether other windows hide the whole card, and whether the shown desktop does.</summary>
         bool IsCovered(out bool underDesktop)
         {
-            underDesktop = !unmanaged && ShowsDesktop();
-            if (unmanaged || raised) return false;
+            bool desktop = ShowsDesktop();
+            underDesktop = !unmanaged && !partOfDesktop && desktop;
+            if (unmanaged || raised || (partOfDesktop && desktop)) return false;
             long[] order = X.Get(X.Root, "_NET_CLIENT_LIST_STACKING"); // from the lowest up
             int me = Array.IndexOf(order, (long)window);
             if (me < 0) return false;
