@@ -7,3 +7,5 @@ mobile/.sdk/
 mobile/android/build/
 mobile/android/signing/
 __pycache__/
+mobile/ios/build/
+mobile/ios/*.xcodeproj/

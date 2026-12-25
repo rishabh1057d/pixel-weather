@@ -1,0 +1,59 @@
+name: iPhone test
+on:
+  push:
+    branches: [iphone-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mobile/ios
+    env:
+      # Newer ones make widgets whose timers stand still. See mobile/ios/README.md.
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make the project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build for a phone
+        run: |
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/phone CODE_SIGNING_ALLOWED=NO build | tail -40
+          mkdir -p build/Payload
+          cp -R build/phone/Build/Products/Release-iphoneos/PixelWeather.app build/Payload/
+          test -d build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex
+          test -f build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex/PixelBlinds.ttf
+          test -f build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex/frame39.png
+          cd build && zip -qry PixelWeather.ipa Payload
+        shell: bash -eo pipefail {0}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PixelWeather-iPhone-test
+          path: mobile/ios/build/PixelWeather.ipa
+          if-no-files-found: error
+      - name: Run it in a simulator and take pictures
+        shell: bash -eo pipefail {0}
+        run: |
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build | tail -5
+          id=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[4-6]' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+          xcrun simctl install "$id" build/sim/Build/Products/Release-iphonesimulator/PixelWeather.app
+          xcrun simctl launch "$id" app.pixelweather.ios
+          sleep 8
+          mkdir -p build/shots
+          for i in 01 02 03 04 05 06 07 08 09 10 11 12; do xcrun simctl io "$id" screenshot "build/shots/$i.png"; done
+          xcrun simctl io "$id" recordVideo --codec h264 build/shots/loop.mp4 & film=$!
+          sleep 12; kill -INT $film; wait $film || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-pictures
+          path: mobile/ios/build/shots
+          if-no-files-found: ignore
