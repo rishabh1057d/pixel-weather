@@ -112,13 +112,29 @@ namespace PixelWeather
             if (!Native.GetMonitorInfo(Native.MonitorFromRect(ref r, 2), ref mi)) return false;
             return r.L <= mi.Monitor.L && r.T <= mi.Monitor.T && r.R >= mi.Monitor.R && r.B >= mi.Monitor.B;
         }
+        /// <summary>Whether a window that can be seen fills a screen. The see-through ones that some programs keep over everything do not count.</summary>
+        bool ScreenFilled()
+        {
+            IntPtr w = Native.GetWindow(Handle, 0);
+            for (int guard = 0; guard < 5000 && w != IntPtr.Zero; guard++, w = Native.GetWindow(w, 2))
+            {
+                if (!Native.IsWindowVisible(w) || Native.IsIconic(w) || (Native.GetWindowLong(w, -20) & (0x80000 | 0x20)) != 0) continue;
+                int cloaked;
+                if (Native.DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+                if (!IsDesktop(Native.ClassOf(w)) && FillsScreen(w)) return true;
+            }
+            return false;
+        }
         bool ShowsDesktop() { string front = Native.ClassOf(Native.GetForegroundWindow()); return IsDesktop(front) || front == "Shell_TrayWnd"; }
         bool IsFullScreen()
         {
             int state;
-            if (Native.SHQueryUserNotificationState(out state) == 0 && (state == 2 || state == 3 || state == 4)) return true;
+            if (Native.SHQueryUserNotificationState(out state) != 0) state = 0;
+            if (state == 3 || state == 4) return true;
             IntPtr front = Native.GetForegroundWindow();
-            return !IsDesktop(Native.ClassOf(front)) && FillsScreen(front);
+            if (!IsDesktop(Native.ClassOf(front)) && FillsScreen(front)) return true;
+            // Windows also says 2, "busy", for an invisible window over the whole screen, such as an overlay.
+            return state == 2 && ScreenFilled();
         }
         void ReadPower()
         {

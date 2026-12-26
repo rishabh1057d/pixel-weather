@@ -909,7 +909,7 @@ namespace PixelWeather
         /// <summary>Degrees the moon is past the sun: 180 is full, as in the original. South of the equator it is lit from the other side.</summary>
         public double Moon = 180;
         public bool South;
-        /// <summary>Where the moon stands by night, in units, or 0 for the original's path.</summary>
+        /// <summary>The middle of the gap between the words, in units, which the moon's path leans towards. 0 for the original's path.</summary>
         public double MoonX;
         bool MoonLit(double x, double y)
         {
@@ -1007,13 +1007,8 @@ namespace PixelWeather
             Levels lv = day.LevelsAt(h);
             double sto = lv.Storm, rain = lv.Rain, snow = lv.Snow, wind = lv.Wind, fog = lv.Fog;
             Body sun = Snap(Light.SunAt(H)), moon = Light.MoonAt(H);
-            if (MoonX > 0)
-            {
-                // By night it stands clear of the words and the numbers.
-                double aside = H < 12 ? 1 : M.Smooth(18.4, 19.4, H);
-                moon.X = M.Lerp(moon.X, MoonX, aside);
-                moon.Y = M.Lerp(moon.Y, 20, aside);
-            }
+            // The higher it stands, the more it leans, to pass between the words and the numbers.
+            if (MoonX > 0) moon.X += (MoonX - 51) / 2 * Math.Max(0, (64 - moon.Y) / 40);
             moon = Snap(moon);
             double night = Light.NightAt(H);
             // A little mist lies on the lake through every night.

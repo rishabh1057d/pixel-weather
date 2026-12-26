@@ -52,7 +52,7 @@ final class Card {
         if (face == null) face = Typeface.createFromAsset(c.getAssets(), "font.ttf");
         scene.Moon = moon;
         scene.South = south;
-        scene.MoonX = (Clock.left(12, clock24) - 24) / 2.0;
+        scene.MoonX = (Clock.left(12, clock24) - 36) / 2.0;
         int tall = M.Clamp(M.Round(h * (double) CW / w), SHORT, Scene.CH);
         large = tall >= LARGE;
         rows = large ? tall : Math.min(tall, Scene.SH);
