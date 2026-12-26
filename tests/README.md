@@ -10,6 +10,7 @@ The original source of the scene is not kept here. To compare with it, save the 
 - `Shots.cs` draws PNG files at several sizes and times one frame. `Net.cs` tries the city search and failures.
 - `behave-*.ps1` and `soak.ps1` drive a running widget and log its memory, CPU and GPU.
 - `Under.cs` imitates a PC whose desktop rises when it is clicked, and checks that the widget stays in view: `bin/Under.exe WIDGET.exe DATA-FOLDER`.
+- `Rest.cs` lays seen and unseen windows over the widget, and checks that the picture rests only while it is really hidden: `bin/Rest.exe WIDGET.exe DATA-FOLDER`. It fills the screen for some seconds.
 - `update.ps1` checks the notice of a newer version in a running widget, and asks GitHub once. On Linux: `linux/tests/run.sh update 89`.
 - `MakeIcon.cs` draws the icon.
 

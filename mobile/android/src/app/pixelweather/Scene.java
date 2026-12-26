@@ -911,6 +911,8 @@ final class Scene
     public boolean South;
     /// <summary>The middle of the gap between the words, in units, which the moon's path leans towards. 0 for the original's path.</summary>
     public double MoonX;
+    /// <summary>How far down the words on the left reach, in units. The moon rises to the right of them.</summary>
+    public double WordsEnd = 22;
     boolean MoonLit(double x, double y)
     {
         if (Moon == 180) return true;
@@ -1036,7 +1038,11 @@ final class Scene
         double sto = lv.Storm, rain = lv.Rain, snow = lv.Snow, wind = lv.Wind, fog = lv.Fog;
         Body sun = Snap(Light.SunAt(H)), moon = Light.MoonAt(H);
         // The higher it stands, the more it leans, to pass between the words and the numbers.
-        if (MoonX > 0) moon.X += (MoonX - 51) / 2 * Math.max(0, (64 - moon.Y) / 40);
+        if (MoonX > 0)
+        {
+            moon.X += (MoonX - 51) / 2 * Math.max(0, (64 - moon.Y) / 40);
+            moon.X = Math.max(moon.X, 47 - 2.5 * Math.max(0, moon.Y - WordsEnd - 8));
+        }
         moon = Snap(moon);
         double night = Light.NightAt(H);
         // A little mist lies on the lake through every night.

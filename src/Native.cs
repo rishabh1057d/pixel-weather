@@ -48,6 +48,8 @@ namespace PixelWeather
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern int GetWindowRgn(IntPtr hwnd, IntPtr rgn);
+        [DllImport("gdi32.dll")] public static extern int OffsetRgn(IntPtr rgn, int x, int y);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder s, int max);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
@@ -66,7 +68,6 @@ namespace PixelWeather
         [DllImport("wtsapi32.dll")] public static extern bool WTSRegisterSessionNotification(IntPtr hwnd, int flags);
         [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out POWERSTATUS s);
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(int action, int p, out int v, int ini);
-        [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
 
         public static string ClassOf(IntPtr hwnd)
         {

@@ -53,6 +53,7 @@ final class Card {
         scene.Moon = moon;
         scene.South = south;
         scene.MoonX = (Clock.left(12, clock24) - 36) / 2.0;
+        scene.WordsEnd = 35;
         int tall = M.Clamp(M.Round(h * (double) CW / w), SHORT, Scene.CH);
         large = tall >= LARGE;
         rows = large ? tall : Math.min(tall, Scene.SH);
