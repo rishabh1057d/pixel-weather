@@ -471,6 +471,7 @@ namespace PixelWeather
         {
             // Ctrl+C comes as a key like the others, so that the terminal is always given back in order.
             Console.TreatControlCAsInput = true;
+            Term.OnEnd(delegate { Post(delegate { leaving = true; }); });
             AppDomain.CurrentDomain.ProcessExit += delegate { Restore(); };
             // Another screen of the terminal's, without a cursor or line breaks of its own.
             Send("\x1b[?1049h\x1b[?25l\x1b[?7l");

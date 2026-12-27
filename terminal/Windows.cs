@@ -26,6 +26,8 @@ namespace PixelWeather
             if (before != 0) SetConsoleMode(GetStdHandle(-11), before);
             if (letters != null) Console.OutputEncoding = letters;
         }
+        /// <summary>Windows ends a program together with its console, so there is nothing to give back.</summary>
+        public static void OnEnd(Action leave) { }
         /// <summary>Whether the signs of four dots are there: Windows Terminal draws them itself, the old console's fonts lack them.</summary>
         public static bool Fine { get { return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WT_SESSION")); } }
         public static bool FullColour { get { return true; } }
