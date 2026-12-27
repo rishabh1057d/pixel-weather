@@ -1,18 +1,19 @@
 #!/bin/bash
 # Builds the Linux program into bin/linux/. It needs gcc, zlib's development files and the .NET 10 SDK:
 # the one in $PIXELWEATHER_TOOLS/sdk (or ~/pixelweather-build/sdk), else the `dotnet` on the PATH.
-# With "tests" it builds the test program instead.
+# With "terminal" it builds the terminal version instead, with "tests" the test program.
 set -e
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tools="${PIXELWEATHER_TOOLS:-$HOME/pixelweather-build}"
 dotnet="$tools/sdk/dotnet"; [ -x "$dotnet" ] || dotnet=dotnet
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false NUGET_PACKAGES="$tools/packages"
 what=linux/PixelWeather.csproj; name=PixelWeather
+[ "$1" = terminal ] && what=terminal/PixelWeatherTerminal.csproj && name=PixelWeatherTerminal
 [ "$1" = tests ] && what=linux/tests/Tests.csproj && name=Tests
 # In a copy on Linux' own disk, which is many times faster than building on Windows'.
 work="$tools/work-$name"; mkdir -p "$work" "$here/bin/linux"
-rm -r "$work/src" "$work/linux" "$work/tests" "$work/assets" 2>/dev/null || true
-cp -r "$here/src" "$here/linux" "$here/assets" "$work/"; mkdir -p "$work/tests"; cp "$here"/tests/*.cs "$work/tests/"
+rm -r "$work/src" "$work/linux" "$work/tests" "$work/assets" "$work/terminal" 2>/dev/null || true
+cp -r "$here/src" "$here/linux" "$here/assets" "$here/terminal" "$work/"; mkdir -p "$work/tests"; cp "$here"/tests/*.cs "$work/tests/"
 cd "$work"
 gcc -O2 -c linux/older.c -o older.o
 source=(); [ -d "$tools/nuget" ] && source=(-p:RestoreAdditionalProjectSources="$tools/nuget")

@@ -7,6 +7,7 @@ The original source of the scene is not kept here. To compare with it, save the 
 - `FactsTest.cs` checks the moon's phase, the line of what matters now, and the sun near the poles.
 - `Golden.cs` draws the same frames with the port and compares every cell, colour and label.
 - `Even.cs` checks that no cell is wider than another at 121 sizes.
+- `Terminal.cs` checks that what the terminal version sends gives the picture it means. `bin/Terminal.exe png` also draws it to `tests/out/`, to look at. On Linux: `bin/linux/Tests terminal`.
 - `Shots.cs` draws PNG files at several sizes and times one frame. `Net.cs` tries the city search and failures.
 - `behave-*.ps1` and `soak.ps1` drive a running widget and log its memory, CPU and GPU.
 - `Under.cs` imitates a PC whose desktop rises when it is clicked, and checks that the widget stays in view: `bin/Under.exe WIDGET.exe DATA-FOLDER`.

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <AssemblyName>PixelWeatherTerminal</AssemblyName>
+    <RootNamespace>PixelWeather</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);CS0649;CS0414;CA2101;SYSLIB1054</NoWarn>
+    <!-- Small and light: no language data, no second collector thread, no messages of the framework's own. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <StackTraceSupport>true</StackTraceSupport>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <CppCompilerAndLinker>gcc</CppCompilerAndLinker>
+    <LinkerFlavor>bfd</LinkerFlavor>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Card.cs;Widget.cs;Program.cs;Linux.cs" />
+    <Compile Include="../linux/Child.cs;../linux/Http.cs;../linux/Native.cs;../linux/Startup.cs" />
+    <Compile Include="../src/Scene.cs;../src/Overlay.cs;../src/Facts.cs;../src/Weather.cs;../src/Settings.cs;../src/Update.cs" />
+    <LinkerArg Include="$(OlderObject)" />
+    <LinkerArg Include="-Wl,--wrap=fmod" />
+  </ItemGroup>
+</Project>

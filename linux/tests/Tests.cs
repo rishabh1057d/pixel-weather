@@ -49,6 +49,7 @@ namespace PixelWeather
             bool ok = true;
             if (what == "" || what == "golden") ok &= Golden.Main() == 0;
             if (what == "" || what == "facts") ok &= FactsTest.Main() == 0;
+            if (what == "" || what == "terminal") ok &= TerminalTest.Main(new string[0]) == 0;
             if (what == "" || what == "large") ok &= Large();
             if (what == "" || what == "letters") { ok &= Letters("tests/out/letters.bin"); ok &= Letters("tests/out/sizes.bin"); }
             if (what == "" || what == "cards") ok &= Cards.Compare();

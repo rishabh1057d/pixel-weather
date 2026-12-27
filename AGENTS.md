@@ -1,6 +1,6 @@
 # Guidelines for agents
 
-Pixel Weather is one weather widget in three ports: Windows, Linux and Android. They should look the same and say the same. Most mistakes here come from changing one port and forgetting the others, so start with the map below.
+Pixel Weather is one weather widget in three ports: Windows, Linux and Android. A fourth, in `terminal/`, draws it in characters on Windows and Linux. They should look the same and say the same. Most mistakes here come from changing one port and forgetting the others, so start with the map below.
 
 ## The ports
 
@@ -16,6 +16,7 @@ Pixel Weather is one weather widget in three ports: Windows, Linux and Android. 
 
 - **Shared by Windows and Linux:** `Scene.cs`, `Overlay.cs`, `Facts.cs`, `Weather.cs`, `Settings.cs`, `Update.cs`, `Presenter.cs` and `WidgetWindow.cs` in `src/`. One edit changes both.
 - **Twins:** `Desktop.cs`, `Http.cs`, `Lettering.cs`, `Native.cs`, `Program.cs`, `Startup.cs`, `Surface.cs` and `Wallpaper.cs` exist in both `src/` and `linux/`. They do the same job on each system. `src/SetupDialog.cs` is the twin of the city window in `linux/Dialogs.cs`.
+- **The terminal version:** `terminal/` is C# 5 as well, since Windows' own compiler builds it. It takes `Scene.cs`, `Overlay.cs`, `Facts.cs`, `Weather.cs`, `Settings.cs` and `Update.cs` from `src/`, and `Http.cs` and `Startup.cs` of each system. `Windows.cs` and `Linux.cs` in it are twins. `Widget.cs` follows `src/WidgetWindow.cs` (the words, the hour's spring, fetching) and `Card.cs` follows how `src/Presenter.cs` picks its inks: change both sides.
 - **Made for Android by a script:** `Scene.java` and `Overlay.java` come from the C#. Never edit them. Change the C#, then run `python3 mobile/android/tests/port.py`. If the script says `not found`, the C# it looks for has changed: update the script too.
 - **Copied to Android by hand:** change both sides.
 
@@ -32,7 +33,7 @@ Pixel Weather is one weather widget in three ports: Windows, Linux and Android. 
 - **The line of what matters now, the moon:** `Facts.cs` and `Facts.java`, with a case in both `FactsTest` files.
 - **Reading the forecast:** `Weather.cs` and `Forecast.java`.
 - **The menu or a setting:** `Settings.cs` and `WidgetWindow.cs` cover both PCs. Android has its own in `SettingsActivity.java`.
-- **A new file in `src/`:** `build.bat` takes every file there. Linux does not: if it needs the file, add it to `linux/PixelWeather.csproj`. Add it to `linux/tests/Tests.csproj` and `tests/build.ps1` if the tests need it.
+- **A new file in `src/`:** `build.bat` takes every file there for the widget, but names those of the terminal version; so does `terminal/PixelWeatherTerminal.csproj`. Linux does not: if it needs the file, add it to `linux/PixelWeather.csproj`. Add it to `linux/tests/Tests.csproj` and `tests/build.ps1` if the tests need it.
 
 If a change cannot or should not reach every port, say so in the pull request.
 
@@ -58,9 +59,11 @@ Run what your change touches. `tests/README.md` describes every test.
 
 ```
 bash linux/build.sh
+bash linux/build.sh terminal
 bash linux/build.sh tests
 bin/linux/Tests facts
 bin/linux/Tests large
+bin/linux/Tests terminal
 ```
 
 **Android, on any system** (Python 3 and JDK 17). The first command must leave no changes that you have not committed:
@@ -78,6 +81,7 @@ java -cp build/facts app.pixelweather.FactsTest
 .\build.bat
 .\tests\build.ps1
 .\bin\FactsTest.exe
+.\bin\Terminal.exe
 ```
 
 **The running widget on Linux** (Xvfb, openbox and xdotool, unpacked where `linux/tests/desk.sh` looks for them):
