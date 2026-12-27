@@ -12,7 +12,7 @@ A small pixel world for your desktop and phone that shows the time and the weath
 | **Linux** | [PixelWeather-linux.tar.gz](https://github.com/rishabh1057d/pixel-weather/releases/latest/download/PixelWeather-linux.tar.gz) | 64-bit Intel or AMD, a system from 2022 or later |
 | **Android** | [PixelWeather.apk](https://github.com/rishabh1057d/pixel-weather/releases/latest/download/PixelWeather.apk) | Android 8 or newer |
 
-On a PC it is one file: about 200 KB on Windows, 2.2 MB on Linux. No browser inside, nothing to install.
+On a PC the widget is one file: about 200 KB on Windows, 2.2 MB on Linux. Versions after 1.0.4 have a second one beside it, for the terminal. No browser inside, nothing to install.
 
 ## Start on Windows
 
@@ -43,7 +43,7 @@ So far it has been run on Ubuntu 24.04 in WSL only, on a test desktop, not on a 
 
 ## Start in a terminal
 
-The same picture, in characters. `PixelWeatherTerminal` lies beside the widget in the Windows and Linux downloads; run it in a terminal:
+The same picture, in characters. In versions after 1.0.4, `PixelWeatherTerminal` lies beside the widget in the Windows and Linux downloads. Run it in a terminal:
 
 ```
 PixelWeatherTerminal          (on Linux: ./PixelWeatherTerminal)
