@@ -53,7 +53,7 @@ namespace PixelWeather
                     case "checked": Checked = n; break;
                     case "x": X = (int)n; break;
                     case "y": Y = (int)n; break;
-                    case "size": Size = M.Clamp((int)n, WidgetWindow.SMALLEST, 4000); break;
+                    case "size": Size = M.Clamp((int)n, Scene.CW, 4000); break;
                 }
             }
         }

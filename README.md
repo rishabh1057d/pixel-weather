@@ -41,6 +41,18 @@ It is the same widget, drawn by the same code. What differs:
 
 So far it has been run on Ubuntu 24.04 in WSL only, on a test desktop, not on a PC with Linux installed.
 
+## Start in a terminal
+
+The same picture, in characters. `PixelWeatherTerminal` lies beside the widget in the Windows and Linux downloads; run it in a terminal:
+
+```
+PixelWeatherTerminal          (on Linux: ./PixelWeatherTerminal)
+```
+
+The first time it takes over the widget's city, or asks for one. Press `?` for its keys: the arrows look through the day, `C` changes the city, `Q` quits. It fills the window, so a larger window shows more of the picture; the least is 38 by 20 characters.
+
+`PixelWeatherTerminal --once` draws one picture and leaves it standing, and `--help` lists the rest. It looks best in a terminal with all colours, such as Windows Terminal. It keeps its settings in a folder called `terminal` beside the widget's, does not follow the wallpaper, and cannot know when its window is covered, so it goes on drawing then. `A` turns the movement off.
+
 ## Start on Android
 
 1. Open `PixelWeather.apk` on the phone and allow the install.
@@ -95,9 +107,9 @@ It sends the name you search for, and your city's position rounded to about a ki
 
 ## Build it yourself
 
-**Windows:** double-click `build.bat`. It uses the C# compiler that is already part of Windows.
+**Windows:** double-click `build.bat`. It uses the C# compiler that is already part of Windows, and builds the widget and the terminal version.
 
-**Linux:** `linux/build.sh`, with gcc and the .NET 10 SDK unpacked in `~/pixelweather-build/sdk`. The result needs no .NET.
+**Linux:** `linux/build.sh` (`linux/build.sh terminal` for the terminal version), with gcc and the .NET 10 SDK unpacked in `~/pixelweather-build/sdk`. The result needs no .NET.
 
 `tests/README.md` tells how the picture is checked, cell by cell, against the original (without a wallpaper's colours).
 

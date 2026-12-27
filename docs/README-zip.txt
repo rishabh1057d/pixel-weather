@@ -19,6 +19,10 @@ Colours:  they follow your wallpaper (right-click to turn that off)
 Settings: right-click (12 or 24 hours, city, size and more)
 Lost it:  start PixelWeather.exe again
 
+IN A TERMINAL
+Run PixelWeatherTerminal.exe in a terminal for the same picture there.
+Press ? for its keys, Q to quit.
+
 UPDATE
 Right-click, choose Exit, copy the new PixelWeather.exe over the old one,
 and start it. Your city and settings stay. A small dot in the corner

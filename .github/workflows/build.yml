@@ -17,10 +17,13 @@ jobs:
         shell: powershell
         run: |
           .\tests\build.ps1
-          foreach ($t in 'Golden','Even','Shots','Walls','Net','MakeIcon','FactsTest','Letters','Cards','Under') { if (-not (Test-Path "bin\$t.exe")) { throw "$t did not build" } }
+          foreach ($t in 'Golden','Even','Shots','Walls','Net','MakeIcon','FactsTest','Letters','Cards','Under','Terminal') { if (-not (Test-Path "bin\$t.exe")) { throw "$t did not build" } }
       - name: Facts
         shell: cmd
         run: bin\FactsTest.exe
+      - name: Terminal
+        shell: cmd
+        run: bin\Terminal.exe && bin\PixelWeatherTerminal.exe --help
 
   linux:
     runs-on: ubuntu-24.04
@@ -34,6 +37,8 @@ jobs:
         run: bash linux/package.sh
       - name: Facts
         run: bash linux/build.sh tests && bin/linux/Tests facts
+      - name: Terminal
+        run: bin/linux/Tests terminal && bin/linux/PixelWeatherTerminal --help
 
   android:
     runs-on: ubuntu-24.04
