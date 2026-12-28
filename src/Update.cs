@@ -6,7 +6,7 @@ namespace PixelWeather
 {
     static class Update
     {
-        public const string VERSION = "1.0.3";
+        public const string VERSION = "1.0.4";
         /// <summary>Where a new version is fetched by hand. Never taken from an answer.</summary>
         public const string PAGE = "https://github.com/rishabh1057d/pixel-weather/releases/latest";
         /// <summary>Seconds between two questions.</summary>

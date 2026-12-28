@@ -75,13 +75,12 @@ namespace PixelWeather
             underDesktop = false;
             IntPtr left = Native.CreateRectRgn(cardX, cardY, cardX + print.CardW, cardY + print.CardH), other = Native.CreateRectRgn(0, 0, 0, 0);
             bool gone = false;
-            IntPtr w = Handle;
+            IntPtr w = Handle, front = Native.GetForegroundWindow();
             for (int guard = 0; guard < 2000 && (w = Native.GetWindow(w, 3)) != IntPtr.Zero; guard++)
             {
                 if (!Native.IsWindowVisible(w) || Native.IsIconic(w)) continue;
-                int ex = Native.GetWindowLong(w, -20);
                 bool desk = IsDesktop(Native.ClassOf(w));
-                if (!desk && (ex & (0x80000 | 0x20)) != 0) continue; // see-through ones hide nothing for certain
+                if (!desk && !Solid(w, front)) continue;
                 int cloaked;
                 if (Native.DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
                 Native.RECT r;
@@ -95,12 +94,25 @@ namespace PixelWeather
                     continue;
                 }
                 if (gone) continue;
-                Native.SetRectRgn(other, r.L, r.T, r.R, r.B);
+                // One that is cut to a shape hides no more than that.
+                Native.RECT whole;
+                if (Native.GetWindowRgn(w, other) > 0 && Native.GetWindowRect(w, out whole)) Native.OffsetRgn(other, whole.L, whole.T);
+                else Native.SetRectRgn(other, r.L, r.T, r.R, r.B);
                 if (Native.CombineRgn(left, left, other, 4) == 1) gone = true;
             }
             Native.DeleteObject(left);
             Native.DeleteObject(other);
             return gone;
+        }
+        /// <summary>
+        /// Whether a window hides what is under it, as far as can be told. See-through ones do not. Helpers, such as those of
+        /// graphics cards and screen recorders, may lie unseen over the whole screen, so they do not count either, and what is
+        /// always on top, as some games are, does only while it is in use.
+        /// </summary>
+        static bool Solid(IntPtr w, IntPtr front)
+        {
+            int ex = Native.GetWindowLong(w, -20);
+            return (ex & (0x80000 | 0x20 | 0x80 | 0x8000000)) == 0 && (w == front || (ex & 8) == 0);
         }
         /// <summary>A film, a game or a page in full screen: no title bar, and all of a screen.</summary>
         bool FillsScreen(IntPtr w)
@@ -113,13 +125,31 @@ namespace PixelWeather
             return r.L <= mi.Monitor.L && r.T <= mi.Monitor.T && r.R >= mi.Monitor.R && r.B >= mi.Monitor.B;
         }
         bool ShowsDesktop() { string front = Native.ClassOf(Native.GetForegroundWindow()); return IsDesktop(front) || front == "Shell_TrayWnd"; }
+        IntPtr film;
+        /// <summary>
+        /// Looked up here, window by window. Windows has an answer of its own, but that one is also yes for a helper that
+        /// nobody sees, and then the picture would stand still on an empty desktop.
+        /// </summary>
         bool IsFullScreen()
         {
-            int state;
-            if (Native.SHQueryUserNotificationState(out state) == 0 && (state == 2 || state == 3 || state == 4)) return true;
             IntPtr front = Native.GetForegroundWindow();
-            return !IsDesktop(Native.ClassOf(front)) && FillsScreen(front);
+            if (IsFilm(front, front)) { film = front; return true; }
+            // It goes on while something on another screen is used.
+            if (film != IntPtr.Zero && ScreenOf(front) != ScreenOf(film) && IsFilm(film, film)) return true;
+            film = IntPtr.Zero;
+            return false;
         }
+        bool IsFilm(IntPtr w, IntPtr front)
+        {
+            return Native.IsWindowVisible(w) && !Native.IsIconic(w) && Solid(w, front) && !IsDesktop(Native.ClassOf(w)) && FillsScreen(w);
+        }
+        static IntPtr ScreenOf(IntPtr w)
+        {
+            Native.RECT r;
+            return Native.GetWindowRect(w, out r) ? Native.MonitorFromRect(ref r, 2) : IntPtr.Zero;
+        }
+        /// <summary>Whether what fills a screen fills another one. On this one it would hide the card, and that is seen to already.</summary>
+        bool FilmElsewhere() { return fullScreen && ScreenOf(film) != ScreenOf(Handle); }
         void ReadPower()
         {
             Native.POWERSTATUS p;
@@ -139,15 +169,24 @@ namespace PixelWeather
             Native.SetWindowPos(Handle, TOPMOST, 0, 0, 0, 0, SWP_QUIET);
             rising = false;
             Native.SetWindowPos(Handle, Perch(), 0, 0, 0, 0, SWP_QUIET);
+            // That too may be refused, without a word, as while the desktop's menu is open. Then the desktop goes below instead.
+            for (int i = 0; i < 4; i++)
+            {
+                IntPtr desk = DesktopAbove();
+                if (desk == IntPtr.Zero) break;
+                Native.SetWindowPos(desk, Handle, 0, 0, 0, 0, SWP_QUIET | 0x4000 | 0x0200); // does not wait for it, nor move what it owns
+                for (int ms = 0; ms < 5 && DesktopAbove() == desk; ms++) System.Threading.Thread.Sleep(1);
+            }
         }
         bool rising;
-        /// <summary>Whether the desktop is still above it.</summary>
-        bool Sunk()
+        /// <summary>The nearest desktop that is still above it, if any.</summary>
+        IntPtr DesktopAbove()
         {
             IntPtr w = Handle;
-            for (int guard = 0; guard < 5000 && (w = Native.GetWindow(w, 3)) != IntPtr.Zero; guard++) if (IsDesktopHere(w)) return true;
-            return false;
+            for (int guard = 0; guard < 5000 && (w = Native.GetWindow(w, 3)) != IntPtr.Zero; guard++) if (IsDesktopHere(w)) return w;
+            return IntPtr.Zero;
         }
+        bool Sunk() { return DesktopAbove() != IntPtr.Zero; }
         /// <summary>
         /// The place right above the desktop, as what to be put behind. The bottom is not enough: on some PCs, such as
         /// those with a slide show for a wallpaper, the desktop is a window that comes up when it is clicked.

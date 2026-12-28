@@ -7,7 +7,7 @@ A home screen widget: the time, the weather and the city over the moving picture
 - **Large size:** made about square, it has the bars of the hours. Android has no dragging inside a widget, so they are tapped: the picture shows that hour of today until the sky is tapped. Then it glides back to now, with the light and the land changing on the way.
 - **Clock:** 12 hours with am/pm, or 24. It starts as the phone has it, and a switch in the app changes it.
 - **Colours:** follow the wallpaper: Android tells apps its colours, never the picture. A new wallpaper shows within a minute. "Match my wallpaper" in the app turns it off.
-- **Moon:** has its real phase. Where it stands in the sky is only for looks.
+- **Moon:** has its real phase. It crosses the sky from sunset to sunrise, which is only for looks: the real one keeps other hours.
 - **Resize:** hold the widget and drag its edges. The pencil there changes the city.
 - **Tap:** opens the phone's alarms, or returns to now from another hour.
 - **Updates:** when opened, at most once a day, the app asks GitHub for the number of the latest version, and shows a button if there is a newer one. "Check for updates" turns it off.

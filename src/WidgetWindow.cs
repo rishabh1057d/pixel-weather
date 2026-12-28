@@ -35,7 +35,7 @@ namespace PixelWeather
         // The hand.
         enum Hold { None, Move, Size, Hours, Click }
         Hold hold; int gripX, gripY, startW, startX, startY; Native.POINT grab; bool shifted;
-        bool raised, covered, fullScreen, locked, displayOff, saver, systemStill, menuOpen; int pace; int cardX, cardY;
+        bool raised, covered, fullScreen, away, locked, displayOff, saver, systemStill, menuOpen; int pace; int cardX, cardY;
 
         static Day MakeLoading()
         {
@@ -237,7 +237,7 @@ namespace PixelWeather
             }
             if (press < 0.001) press = 0;
             // Nobody watches the numbers roll, or nobody wants to: they are simply there.
-            if ((Still || covered || fullScreen || locked || displayOff) && mode == Mode.Rest) { temp = to; tempSpeed = 0; press = 0; }
+            if ((Still || covered || away || locked || displayOff) && mode == Mode.Rest) { temp = to; tempSpeed = 0; press = 0; }
 
             double h = M.Clamp(hour, 0, 23.999);
             Levels lv = d.LevelsAt(h);
@@ -331,7 +331,7 @@ namespace PixelWeather
         // ---- when to draw ----
         void Pace(int ms)
         {
-            if (locked || displayOff || ((covered || fullScreen) && hold == Hold.None)) ms = 0;
+            if (locked || displayOff || ((covered || away) && hold == Hold.None)) ms = 0;
             else if (saver && ms > 15) ms *= 2;
             if (ms == pace) return;
             pace = ms;
@@ -356,16 +356,16 @@ namespace PixelWeather
             }
             bool full = IsFullScreen();
             if (full != fullScreen) { fullScreen = full; if (set.OnTop) Layer(); }
+            away = FilmElsewhere();
             ReadPower();
             // Rested ones still tell the right time.
-            if (covered)
+            if (covered || away)
             {
                 // Out of sight it is there at once, rather than gliding once it is seen again.
                 if (mode == Mode.Fling) { hour = target; speed = 0; mode = Mode.Rest; if (returning) { live = true; returning = false; } wordsStale = true; Frame(true); }
-                else if (pace != 0) Frame(false);
+                else if (pace != 0 || (away && live && Math.Min(NowHour(), 23.999) != drawn[0])) Frame(false);
                 Pace(0);
             }
-            else if (fullScreen) { Pace(0); if (live && Math.Min(NowHour(), 23.999) != drawn[0]) Frame(false); }
             else if (pace == 0) Frame(false);
         }
         double raisedUntil;
@@ -418,6 +418,8 @@ namespace PixelWeather
 
         void Down()
         {
+            // Who presses it has a screen that is on, whatever was heard of it.
+            locked = displayOff = false;
             grab = Pointer();
             int x = grab.X - cardX, y = grab.Y - cardY;
             if (x < 0 || y < 0 || x >= print.CardW || y >= print.CardH) return;

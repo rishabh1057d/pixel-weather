@@ -218,6 +218,8 @@ namespace PixelWeather
             return front != IntPtr.Zero && front != window && X.Has(front, "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN") && !X.Has(front, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP");
         }
 
+        bool FilmElsewhere() { return fullScreen; }
+
         // ---- the system ----
         void ReadSystem() { systemStill = Wallpaper.Still; ReadPower(); }
         void ReadPower()
