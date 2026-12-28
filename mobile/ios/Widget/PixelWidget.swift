@@ -1,4 +1,5 @@
 import AppIntents
+import os
 import SwiftUI
 import WidgetKit
 
@@ -118,8 +119,12 @@ struct Moment: TimelineEntry {
 struct Moments: AppIntentTimelineProvider {
     private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate: Int) -> Moment {
         let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall)
-        let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : [{ var a = plan.ask; return Drawing(&a, seconds: 0).file }()].compactMap { $0 }
+        let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
         return Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
+    }
+    private static func still(_ plan: CardPlan) -> [UIImage] {
+        var ask = plan.ask
+        return Drawing(&ask, seconds: 0).file.map { [$0] } ?? []
     }
     func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, Date(), context.family == .systemLarge, rate: 0) }
     func snapshot(for settings: CardSettings, in context: Context) async -> Moment {
@@ -144,7 +149,9 @@ struct Moments: AppIntentTimelineProvider {
             o = Self.times(from: now).enumerated().map { moment(w, f, $1, tall, rate: $0 < 2 ? 8 : 4) }
         }
         let next = look.map { $0.until + 20 * 60 } ?? now + (f == nil ? 15 * 60 : 45 * 60)
-        print("PixelWidget: \(o.count) moments, \(o.reduce(0) { $0 + $1.pictures.count }) pictures in \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(Self.memory()) MB")
+        let count = o.reduce(0) { $0 + $1.pictures.count }, took = Int(Date().timeIntervalSince(began) * 1000)
+        let note = "PixelWidget: \(o.count) moments, \(count) pictures in \(took) ms, \(Self.memory()) MB"
+        Logger().notice("\(note, privacy: .public)")
         return Timeline(entries: o, policy: .after(next))
     }
     /// Now, the times after it, and those at which the running clock has to begin anew.
@@ -154,7 +161,10 @@ struct Moments: AppIntentTimelineProvider {
         for turn in [0, 1, 5, 12, 13, 17, 22, 24, 25] {
             let at = midnight + Double(turn) * 3600
             // Half an hour is near enough, except for the clock's own turns.
-            if at > now, at < now + 120 * 60, let i = o.indices.dropFirst().min(by: { abs(o[$0].timeIntervalSince(at)) < abs(o[$1].timeIntervalSince(at)) }) { o[i] = at }
+            guard at > now, at < now + 120 * 60 else { continue }
+            var nearest = 1
+            for i in 2..<o.count where abs(o[i].timeIntervalSince(at)) < abs(o[nearest].timeIntervalSince(at)) { nearest = i }
+            o[nearest] = at
         }
         return Array(Set(o)).sorted()
     }

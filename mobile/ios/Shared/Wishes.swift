@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// What the card shows, as chosen in the app or on the widget itself.
 struct Wishes: Codable, Equatable {
@@ -128,10 +129,10 @@ enum Shelf {
     }
 
     static var wishes: Wishes? {
-        get { get("wishes").flatMap { try? JSONDecoder().decode(Wishes.self, from: $0) } }
+        get { Shelf.get("wishes").flatMap { try? JSONDecoder().decode(Wishes.self, from: $0) } }
         set { if let new = newValue, let data = try? JSONEncoder().encode(new) { put(data, as: "wishes") } }
     }
     /// The widget notes which wishes it has read, so that the app can say whether they arrive.
     static func noteSeen(_ w: Wishes) { if let data = try? JSONEncoder().encode(w) { put(data, as: "seen") } }
-    static var seen: Wishes? { get("seen").flatMap { try? JSONDecoder().decode(Wishes.self, from: $0) } }
+    static var seen: Wishes? { Shelf.get("seen").flatMap { try? JSONDecoder().decode(Wishes.self, from: $0) } }
 }
