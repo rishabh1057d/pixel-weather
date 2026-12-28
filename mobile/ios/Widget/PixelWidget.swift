@@ -120,12 +120,14 @@ struct Moments: AppIntentTimelineProvider {
         let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall, sample: sample)
         // A still picture is better than a widget that the phone stops for the memory it takes.
         let left = os_proc_available_memory(), rate = left > 0 && left < 5 << 20 ? 0 : asked
-        defer { pixel_rest() }
+        // What is no longer needed goes back to the phone at once.
+        defer { pixel_rest(); malloc_zone_pressure_relief(nil, 0) }
         let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
         var o = Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
         if let from, rate > 0, abs(from.ask.hour - plan.ask.hour) > 0.05 {
             o.glide = Glide.draw(plan, from: from.ask.hour, to: plan.ask.hour, since: from.minutes, till: plan.minutes)
-            o.begins = at + 0.3
+            // The phone needs about a second to put it up.
+            o.begins = at + 1
         }
         return o
     }
@@ -159,8 +161,8 @@ struct Moments: AppIntentTimelineProvider {
             let times = Self.times(from: now).prefix(there == nil ? 9 : 3)
             o = times.enumerated().map { moment(w, f, $1, tall, rate: $0 < (there == nil ? 2 : 1) ? 8 : 4, from: $0 == 0 ? there : nil) }
         }
-        // It starts when the phone has had a moment to put this up.
-        if !o[0].glide.isEmpty { o[0].begins = Date() + 0.6 }
+        // A second from now, not from before all of this was drawn.
+        if !o[0].glide.isEmpty { o[0].begins = Date() + 1 }
         let minutes: Double = look != nil ? 20 : f == nil ? 15 : 45
         let next: Date = now.addingTimeInterval(minutes * 60)
         var count = 0

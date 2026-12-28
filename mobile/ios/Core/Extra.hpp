@@ -437,8 +437,10 @@ struct Extra
         bool bySun = sun.Up && night < 0.6;
         double lx = bySun ? sun.X : moon.X, shine = bySun ? lit : moon.Up ? 0.55 * night * scene->MoonShine() * (1 - sky.Storm) : 0;
         static const double Far[] = { 0.74, 0.54, 0.34, 0.16 }, Raise[] = { 0, 0.12, 0.35, 0.6 };
-        int sway[RIDGES + 1];
-        for (int k = 0; k <= RIDGES; k++) sway[k] = M::Round(std::sin(w + k * 1.7) * (3 + k * 1.5));
+        // Two veils that slide past each other.
+        int sway[RIDGES + 1], back[RIDGES + 1];
+        auto within = [](int x) { return x < 0 ? -x - 1 : x >= CW ? 2 * CW - 1 - x : x; };
+        for (int k = 0; k <= RIDGES; k++) { sway[k] = M::Round(std::sin(w + k * 1.7) * (9 + k * 2)); back[k] = M::Round(std::cos(w + k * 1.1) * (7 + k * 2)); }
         for (int x = 0; x < CW; x++)
         {
             double u = Scene::Unit(x), beam = std::exp(-std::abs(u - lx) / 26) * shine;
@@ -446,7 +448,7 @@ struct Extra
             for (int k = 0; k < RIDGES; k++)
             {
                 lineAt[k] = ridge[k * CW + x] - Raise[k] * up / (double)K * 0.55;
-                swell[k] = 1.5 * std::sin(u / 12 + k * 1.9 + 0.6 * std::sin(w + k)) + 0.9 * std::sin(u / 4.7 + k * 2.3 + 0.8 * std::sin(w + k * 2 + 1));
+                swell[k] = 1.5 * std::sin(u / 12 + k * 1.9 + 0.9 * std::sin(w + k)) + 0.9 * std::sin(u / 4.7 + k * 2.3 + 1.2 * std::sin(w + k * 2 + 1)) + 0.5 * std::sin(w + u / 15);
             }
             int from = SH;
             for (int k = 0; k < RIDGES; k++) from = std::min(from, M::Round(lineAt[k] * K));
@@ -457,10 +459,8 @@ struct Extra
                 while (k > 0 && v < lineAt[k]) k--;
                 double d = v - lineAt[k];
                 if (d < 0) continue;
-                int sx = x + sway[k];
-                sx = sx < 0 ? -sx : sx >= CW ? 2 * CW - 1 - sx : sx;
-                double puff = veil[y * CW + sx];
-                double hill = M::Lerp(0.05, horizon * (0.92 - 0.12 * night), Far[k] + foggy * 0.25) + puff * 0.35 + (k > 1 && d < 1 ? lit * 0.12 : 0) + settled * (d < 2 + k ? 0.9 : 0.35) * (1 - night * 0.5);
+                double still = veil[y * CW + x], puff = veil[y * CW + within(x + sway[k])] * 0.75 + veil[(SH - 1 - y) * CW + within(x + back[k])] * 0.75;
+                double hill = M::Lerp(0.05, horizon * (0.92 - 0.12 * night), Far[k] + foggy * 0.25) + still * 0.35 + (k > 1 && d < 1 ? lit * 0.12 : 0) + settled * (d < 2 + k ? 0.9 : 0.35) * (1 - night * 0.5);
                 double bank = mist - 0.16 + puff * 1.15 + beam * 0.75 - k * 0.07 + night * 0.3;
                 double deep = M::Smooth(0.6 - foggy * 2, 6.2 - k * 0.2 - foggy * 2, d + swell[k] * 0.8 + puff * 3);
                 scene->tone[y * CW + x] = (float)M::Clamp(M::Lerp(hill, bank, deep * 0.96), 0, 3.1);
@@ -477,11 +477,10 @@ struct Extra
                 double b = frontTone[i], n = frontTurn[i], o = b * M::Lerp(1, 0.62, night) * (1 - 0.3 * sky.Storm) + n * side * 0.5 * lit + (lit - 0.6) * 0.12;
                 if (settled > 0) o += settled * (1 - night * 0.45) * (b > 0.4 ? 1.7 : b > 0.27 ? 0.5 : 0);
                 // The mist reaches its lower edge.
-                double low = (Scene::Unit(y) - (72 - up * 0.2)) / 30, over = M::Smooth(0.35, 1.2, low + veil[y * CW + (x + sway[4] + CW) % CW] * 1.2 + 0.05 * std::sin(u01(x) + w)) * 0.5 * (0.35 + foggy);
+                double low = (Scene::Unit(y) - (72 - up * 0.2)) / 30, over = M::Smooth(0.35, 1.2, low + veil[y * CW + (x + sway[4] + CW) % CW] * 1.2 + 0.05 * std::sin(x / 14.0 + w)) * 0.5 * (0.35 + foggy);
                 scene->tone[y * CW + x] = (float)M::Clamp(M::Lerp(o, mist, over), 0, 3.1);
             }
     }
-    static double u01(int x) { return x / 14.0; }
 
     bool Written(int x, int y) const { return (x < wordsRight && y - top < wordsFoot && y >= top) || (x > numbersLeft && y - top < numbersFoot && y >= top); }
     void Ink(int x, int y, int k) { if (x >= 0 && x < CW && y >= 0 && y < SH) scene->Idx[y * CW + x] = (byte)k; }

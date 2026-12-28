@@ -74,7 +74,7 @@ struct Still: View {
 /// Every picture appears at its time and stays, over the one before it; at the end all of them go away together, and what
 /// lies under them is seen. That takes two more fonts, see `Once` and tools/fonts.py.
 struct Glide: View {
-    static let rate = 12, count = 22
+    static let rate = 12, count = 26
     let pictures: [UIImage]
     let begins: Date
     let size: CGSize
