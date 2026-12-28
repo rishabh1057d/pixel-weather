@@ -122,7 +122,7 @@ struct Blind: View {
 }
 
 /// A timer's last digit over the whole picture, for use as a mask.
-private struct Shutter: View {
+struct Shutter: View {
     let timer: Date
     let font: String
     let size: CGSize

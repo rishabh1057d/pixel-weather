@@ -44,6 +44,10 @@ for name, early in (('PixelOnce', False), ('PixelUntil', True)):
     # Only the last place is looked at, so the others may be full as well.
     build(name, all_, names, {n: glyph(early if n in order[1:11] else n == 'late' and not early) for n in all_}, {n: EM for n in all_}, EM, rule)
 
+# And one for what is seen now and then, a shooting star: the last digit is full for one second, in four minutes out of ten.
+rule = '@M = [zero three five eight];\nlookup NOW { sub zero by now; } NOW;\nfeature calt { sub @M colon zero zero\' lookup NOW; } calt;'
+build('PixelRare', order + ['now'], names, {n: glyph(n == 'now') for n in order + ['now']}, {n: EM for n in order + ['now']}, EM, rule)
+
 # ---- the numbers ----
 CELL, STEP, PEN, TALL, WIDE, GAP = 20, 4, 5, 41, 21, 4
 

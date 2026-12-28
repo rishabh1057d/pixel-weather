@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.4"
+    CURRENT_PROJECT_VERSION: "4"
     TARGETED_DEVICE_FAMILY: "1"
     CLANG_CXX_LANGUAGE_STANDARD: c++17
     GCC_OPTIMIZATION_LEVEL: "2"
@@ -33,7 +33,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIAppFonts: [PixelBlinds.ttf, PixelOnce.ttf, PixelUntil.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
+        UIAppFonts: [PixelBlinds.ttf, PixelOnce.ttf, PixelUntil.ttf, PixelRare.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
   PixelWidget:
     type: app-extension
     platform: iOS
@@ -48,7 +48,7 @@ targets:
         CFBundleDisplayName: Pixel Weather
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UIAppFonts: [PixelBlinds.ttf, PixelOnce.ttf, PixelUntil.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
+        UIAppFonts: [PixelBlinds.ttf, PixelOnce.ttf, PixelUntil.ttf, PixelRare.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   Look:

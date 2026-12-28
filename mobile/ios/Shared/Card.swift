@@ -27,7 +27,8 @@ final class CardPlan {
 
     /// `look`: an hour of the day to show instead of now.
     /// `sample`: for the list of widgets, a fine day of nowhere in place of a forecast that is not there yet.
-    init(_ w: Wishes, forecast: Forecast?, at date: Date, look: Double? = nil, tall: Bool, sample: Bool = false) {
+    /// `away`: the forecast for the house on the other shore, when that is another city.
+    init(_ w: Wishes, forecast: Forecast?, away: Forecast? = nil, at date: Date, look: Double? = nil, tall: Bool, sample: Bool = false) {
         let own = Calendar.current.dateComponents([.hour, .minute], from: date), own24 = Double(own.hour!) + Double(own.minute!) / 60
         var known = forecast?.day(at: date)
         if known == nil && sample {
@@ -50,6 +51,13 @@ final class CardPlan {
         ask.south = (w.place?.lat ?? 0) < 0 ? 1 : 0
         ask.waiting = known == nil ? 1 : 0
         ask.clock = -1; ask.clock24 = w.clock24 ? 1 : 0
+
+        ask.extras = Int32((w.couple ? PIXEL_COUPLE : 0) | (w.puppy ? PIXEL_PUPPY : 0) | (w.house ? PIXEL_HOUSE : 0) | (w.stars ? PIXEL_STARS : 0))
+        let special = Personal.own.special(on: date)
+        ask.special = w.days ? special : 0
+        // From a little before sunset there until bedtime, on this card's clock.
+        let there = away?.day(at: date), ahead = there.map { $0.hour - (known?.hour ?? own24) } ?? 0, sunset = there?.sunset ?? d.sunset
+        ask.awayFrom = min(sunset.isNaN ? 18 : sunset - 0.4, 22) - ahead; ask.awayTo = 23.7 - ahead
 
         self.tall = tall
         bare = !w.words

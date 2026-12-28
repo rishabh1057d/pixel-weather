@@ -1,5 +1,5 @@
 #include "pixel.h"
-#include "Extra.hpp"
+#include "Own.hpp"
 #include "Numbers.hpp"
 #include <map>
 #include <mutex>
@@ -20,12 +20,37 @@ static Look LookOf(const PixelAsk& a) { return (Look)M::Clamp((int)a.look, 0, PI
 static Day DayOf(const PixelAsk& a)
 {
     static std::map<Look, Arr<Stop>> inks;
-    Arr<Stop>& own = inks[LookOf(a)];
-    if (own.Length == 0) own = Extra::Colours(LookOf(a));
+    // A day of hearts is pink in every scene.
+    Look look = a.special == PIXEL_HEARTS ? Look::Blossoms : LookOf(a);
+    Arr<Stop>& own = inks[look];
+    if (own.Length == 0) own = Extra::Colours(look);
     int n = M::Clamp((int)a.hours, 2, 25);
     Arr<HourEntry> e(n);
     for (int i = 0; i < n; i++) e[i] = Day::FromCode(a.temps[i], a.codes[i]);
     return Day(e, a.sunrise, a.sunset, a.fahrenheit != 0, own);
+}
+
+/// The scene, set to a moment.
+static Extra& SceneOf(const PixelAsk& a, Day& day, const Palette& p, double h)
+{
+    const int SH = Scene::SH;
+    int rows = M::Clamp((int)a.rows, 100, (int)PIXEL_TALL);
+    bool tall = rows > SH;
+    std::unique_ptr<Extra>& kept = made[(int)LookOf(a)];
+    if (!kept) kept = std::make_unique<Extra>(LookOf(a));
+    Extra& x = *kept;
+    // A low card keeps the shore: part of the sky goes, and the bank comes up.
+    x.top = tall ? 0 : M::Clamp(SH - rows - 43, 0, 60); x.up = tall ? 0 : SH - rows - x.top;
+    Scene& s = *x.scene;
+    s.Sink = x.top > 0 ? 13 : 0;
+    s.Moon = a.moon; s.South = a.south != 0;
+    s.GapLeft = a.wordsRight / 2.0; s.GapRight = a.numbersLeft / 2.0; s.WordsFoot = (a.wordsFoot + x.top) / 2.0; s.NumbersFoot = (a.numbersFoot + x.top) / 2.0;
+    s.keptDay = nullptr;
+    x.t = std::fmod(a.seconds, Scene::LOOP);
+    x.H = day.Solar(h); x.night = Light::NightAt(x.H); x.sky = day.LevelsAt(h); x.settled = std::max(s.White, day.Settled(h)); x.tones = p.Tone;
+    x.wordsRight = a.wordsRight; x.wordsFoot = a.wordsFoot; x.numbersLeft = a.numbersLeft; x.numbersFoot = a.numbersFoot;
+    x.quiet = a.special == PIXEL_HEARTS;
+    return x;
 }
 
 extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
@@ -42,13 +67,9 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
     if (inks)
         for (int k = 0; k < 4; k++) for (int z = 0; z < 3; z++) { inks->inks[k][z] = (uint8_t)p.A[k][z]; inks->inks[k + 4][z] = (uint8_t)p.B[k][z]; inks->words[k][z] = (uint8_t)p.Mix[k][z]; }
     if (!cells) return;
-    std::unique_ptr<Extra>& kept = made[(int)LookOf(a)];
-    if (!kept) kept = std::make_unique<Extra>(LookOf(a));
-    Extra& x = *kept;
+    Extra& x = SceneOf(a, day, p, h);
     Scene& s = *x.scene;
-
-    // A low card keeps the shore: part of the sky goes, and the bank comes up.
-    int top = tall ? 0 : M::Clamp(SH - rows - 43, 0, 60), up = tall ? 0 : SH - rows - top;
+    int top = x.top, up = x.up;
     Arr<byte> bank = s.bank;
     if (up > 0) {
         Arr<byte> b(bank.Length);
@@ -56,14 +77,10 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
         for (int i = b.Length - up * CW; i < b.Length; i++) b[i] = 1;
         s.bank = b;
     }
-    s.Sink = top > 0 ? 13 : 0;
-    s.Moon = a.moon; s.South = a.south != 0;
-    s.GapLeft = a.wordsRight / 2.0; s.GapRight = a.numbersLeft / 2.0; s.WordsFoot = (a.wordsFoot + top) / 2.0; s.NumbersFoot = (a.numbersFoot + top) / 2.0;
-    s.keptDay = nullptr;
-    x.t = t; x.top = top; x.up = up;
-    x.H = day.Solar(h); x.night = Light::NightAt(x.H); x.sky = day.LevelsAt(h); x.settled = std::max(s.White, day.Settled(h)); x.tones = p.Tone;
-    x.wordsRight = a.wordsRight; x.wordsFoot = a.wordsFoot; x.numbersLeft = a.numbersLeft; x.numbersFoot = a.numbersFoot;
+    Own own(x, a);
+    x.onSky = [&] { own.Draw(Own::SKY); }; x.onLand = [&] { own.Draw(Own::LAND); }; x.onInk = [&] { own.Draw(Own::INK); };
     s.Render(day, p, h, t, t, 0, false, a.numbersLeft);
+    x.onSky = x.onLand = x.onInk = nullptr;
     s.bank = bank;
     if (tall) Overlay::Strip(s.Idx, day, h, 0, 1e9, a.waiting != 0);
 
@@ -88,6 +105,20 @@ extern "C" void pixel_rest(void)
 {
     std::lock_guard<std::mutex> hold(one);
     made.clear();
+}
+
+extern "C" void pixel_mine(const float* stars, int32_t count, const uint8_t* lines, int32_t pairs)
+{
+    std::lock_guard<std::mutex> hold(one);
+    Own::Kept().Stars.assign(stars, stars + std::max(0, count) * 3);
+    Own::Kept().Lines.assign(lines, lines + std::max(0, pairs) * 2);
+}
+extern "C" int32_t pixel_shot(const PixelAsk* ask, uint32_t seed, int16_t* into, int32_t room)
+{
+    std::lock_guard<std::mutex> hold(one);
+    Day day = DayOf(*ask);
+    double h = M::Clamp(ask->hour, 0, 23.999);
+    return Own(SceneOf(*ask, day, day.PaletteAt(h), h), *ask).Shot(seed, into, room);
 }
 
 extern "C" double pixel_cell(double hour) { return Overlay::HourToCell(hour); }

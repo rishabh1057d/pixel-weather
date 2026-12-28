@@ -9,6 +9,10 @@ enum { PIXEL_WIDTH = 276, PIXEL_TALL = 284, PIXEL_LAND = 216, PIXEL_LAKE = 142, 
 /// Seconds after which every picture starts over.
 #define PIXEL_LOOP 4.8
 
+enum { PIXEL_COUPLE = 1, PIXEL_PUPPY = 2, PIXEL_HOUSE = 4, PIXEL_STARS = 8, PIXEL_EXTRAS = 15 };
+/// Hearts in the sky; balloons, and fireworks when it is dark; the same over the other shore.
+enum { PIXEL_HEARTS = 1, PIXEL_PARTY = 2, PIXEL_PARTY_THERE = 3 };
+
 typedef struct {
     /// The day: 25 hours from its midnight, weather as WMO codes; the sun as hours, NAN when unknown.
     double temps[25]; int32_t codes[25]; int32_t hours;
@@ -27,6 +31,12 @@ typedef struct {
     int32_t waiting;
     /// The big clock as part of the picture, in minutes since midnight; below 0 for none.
     int32_t clock, clock24;
+    /// The small things of one's own: a sum of PIXEL_COUPLE and the others.
+    int32_t extras;
+    /// From when until when the windows of the house on the other shore are lit, in hours of the same day.
+    double awayFrom, awayTo;
+    /// 0, or what this day brings: PIXEL_HEARTS and the others.
+    int32_t special;
 } PixelAsk;
 
 typedef struct { uint8_t inks[8][3]; uint8_t words[4][3]; } PixelInks;
@@ -35,6 +45,10 @@ typedef struct { uint8_t inks[8][3]; uint8_t words[4][3]; } PixelInks;
 void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks);
 /// Lets go of the scenes that are kept between pictures, about 1.6 MB each. The next picture makes its own again.
 void pixel_rest(void);
+/// Stars of one's own: x, y and size for each, from 0 to 1, and the pairs of them between which a line runs.
+void pixel_mine(const float* stars, int32_t count, const uint8_t* lines, int32_t pairs);
+/// The way of a shooting star through the open sky of that moment, as x and y of each cell. Gives how many; 0 when none can be seen.
+int32_t pixel_shot(const PixelAsk* ask, uint32_t seed, int16_t* into, int32_t room);
 /// The cell above whose middle an hour stands, and the hour at a cell.
 double pixel_cell(double hour);
 double pixel_hour(double cell);

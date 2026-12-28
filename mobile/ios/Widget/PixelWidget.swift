@@ -60,11 +60,13 @@ struct CardSettings: WidgetConfigurationIntent {
     @Parameter(title: "Words", default: .app) var words: WordsOption
     @Parameter(title: "Clock", default: .app) var clock: ClockOption
     @Parameter(title: "Temperature in", default: .app) var unit: UnitOption
+    @Parameter(title: "City across the lake") var other: CityEntity?
 
     /// The app's wishes, with what is set here laid over them.
     var wishes: Wishes {
         var w = Shelf.wishes ?? Wishes()
         if let city { w.place = city.place }
+        if let other { w.other = other.place }
         if let s = SceneChoice(rawValue: scene.rawValue) { w.scene = s }
         if words != .app { w.words = words == .show }
         if clock != .app { w.clock24 = clock == .twentyFour }
@@ -113,17 +115,23 @@ struct Moment: TimelineEntry {
     /// The way here from another hour, and when it starts.
     var glide: [UIImage] = []
     var begins = Date.distantPast
+    var shots: [Shot] = []
 }
 
 struct Moments: AppIntentTimelineProvider {
-    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate asked: Int, sample: Bool = false, from: CardPlan? = nil) -> Moment {
-        let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall, sample: sample)
+    private func moment(_ w: Wishes, _ f: Forecast?, _ away: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate asked: Int, sample: Bool = false, from: CardPlan? = nil) -> Moment {
+        let plan = CardPlan(w, forecast: f, away: away, at: at, look: look, tall: tall, sample: sample)
         // A still picture is better than a widget that the phone stops for the memory it takes.
         let left = os_proc_available_memory(), rate = left > 0 && left < 5 << 20 ? 0 : asked
         // What is no longer needed goes back to the phone at once.
         defer { pixel_rest(); malloc_zone_pressure_relief(nil, 0) }
         let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
         var o = Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
+        // Four that take turns; the first of them may come at any time from the first second on.
+        if w.shooting && rate > 0 {
+            o.shots = (0..<4).compactMap { _ in Shot(plan) }
+            for i in o.shots.indices { o.shots[i].since = at - Double.random(in: 60...1200) }
+        }
         if let from, rate > 0, abs(from.ask.hour - plan.ask.hour) > 0.05 {
             o.glide = Glide.draw(plan, from: from.ask.hour, to: plan.ask.hour, since: from.minutes, till: plan.minutes)
             // The phone needs about a second to put it up.
@@ -135,10 +143,10 @@ struct Moments: AppIntentTimelineProvider {
         var ask = plan.ask
         return Drawing(&ask, seconds: 0).file.map { [$0] } ?? []
     }
-    func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, Date(), context.family == .systemLarge, rate: 0, sample: true) }
+    func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, nil, Date(), context.family == .systemLarge, rate: 0, sample: true) }
     func snapshot(for settings: CardSettings, in context: Context) async -> Moment {
         let w = settings.wishes
-        return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0, sample: context.isPreview)
+        return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, w.other.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0, sample: context.isPreview)
     }
     func timeline(for settings: CardSettings, in context: Context) async -> Timeline<Moment> {
         let began = Date(), before = Self.memory(), w = settings.wishes, tall = context.family == .systemLarge
@@ -150,16 +158,21 @@ struct Moments: AppIntentTimelineProvider {
             if look != nil { f = Forecast.kept(for: place) }
             if f == nil { f = await Forecast.get(for: place) }
         }
+        var away: Forecast?
+        if w.house, let other = w.other, other != w.place {
+            if look != nil { away = Forecast.kept(for: other) }
+            if away == nil { away = await Forecast.get(for: other) }
+        }
         let now = Date()
         var o: [Moment] = []
         // Only a touch of just now is a reason to glide.
-        let there = look.flatMap { now.timeIntervalSince($0.touched) < 8 ? CardPlan(w, forecast: f, at: now, look: $0.from, tall: tall) : nil }
+        let there = look.flatMap { now.timeIntervalSince($0.touched) < 8 ? CardPlan(w, forecast: f, away: away, at: now, look: $0.from, tall: tall) : nil }
         if let look, let hour = look.hour {
-            let first = moment(w, f, now, tall, look: hour, rate: 4, from: there)
-            o = [first, moment(w, f, look.until, tall, rate: 8, from: first.plan)]
+            let first = moment(w, f, away, now, tall, look: hour, rate: 4, from: there)
+            o = [first, moment(w, f, away, look.until, tall, rate: 8, from: first.plan)]
         } else {
             let times = Self.times(from: now).prefix(there == nil ? 9 : 3)
-            o = times.enumerated().map { moment(w, f, $1, tall, rate: $0 < (there == nil ? 2 : 1) ? 8 : 4, from: $0 == 0 ? there : nil) }
+            o = times.enumerated().map { moment(w, f, away, $1, tall, rate: $0 < (there == nil ? 2 : 1) ? 8 : 4, from: $0 == 0 ? there : nil) }
         }
         // A second from now, not from before all of this was drawn.
         if !o[0].glide.isEmpty { o[0].begins = Date() + 1 }
@@ -205,6 +218,7 @@ struct CardView: View {
             let start = moment.glide.isEmpty ? MovingPicture.start(before: moment.date) : MovingPicture.start(beginning: moment.begins + Glide.lasts)
             ZStack(alignment: .topLeading) {
                 MovingPicture(pictures: moment.pictures, rate: moment.rate, start: start, size: size)
+                Shooting(shots: moment.shots, ink: moment.plan.ink, cell: cell)
                 Clock(plan: moment.plan, cell: cell)
                 if !moment.glide.isEmpty { Glide(pictures: moment.glide, begins: moment.begins, size: size) }
                 Words(plan: moment.plan, cell: cell)

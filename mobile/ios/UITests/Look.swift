@@ -17,9 +17,13 @@ class Look: XCTestCase {
     func makeYours() {
         app.launch()
         rest(3); shot("app-first")
-        let city = app.buttons["city"]
+        choose("Jaipur", with: "city")
+        rest(4); shot("app-yours")
+    }
+    func choose(_ name: String, with button: String) {
+        let city = app.buttons[button]
+        for _ in 0..<6 where !city.exists || !city.isHittable { drag(-0.2) }
         XCTAssert(city.waitForExistence(timeout: 5))
-        for _ in 0..<4 where !city.isHittable { app.scrollViews.firstMatch.swipeUp() }
         city.tap()
         let field = app.searchFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 5))
@@ -27,11 +31,16 @@ class Look: XCTestCase {
         // The keyboard explains itself once.
         let go = app.buttons["Continue"].firstMatch
         if go.waitForExistence(timeout: 2) { go.tap(); rest(1) }
-        field.typeText("Jaipur")
-        let first = app.staticTexts["Jaipur"].firstMatch
+        field.typeText(name)
+        let first = app.staticTexts[name].firstMatch
         XCTAssert(first.waitForExistence(timeout: 20))
-        rest(1); shot("app-city"); first.tap()
-        rest(4); shot("app-yours")
+        rest(1); shot("app-city-" + name); first.tap()
+        rest(2)
+    }
+    /// Moves what is under the card, by a part of the screen.
+    func drag(_ by: Double) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: by < 0 ? 0.9 : 0.64))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (by < 0 ? 0.9 : 0.64) + by)))
     }
 }
 
@@ -53,9 +62,21 @@ final class AppLook: Look {
             rest(1.5); shot("app-glide-\(n)-there")
         }
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap(); rest(3); shot("app-reset")
+        // The small things, one by one, and another city for the house.
+        choose("Tokyo", with: "other"); shot("app-other")
+        for name in ["Two on the jetty", "The puppy", "Shooting stars", "Your own stars", "Special days"] {
+            let one = app.switches[name].firstMatch
+            for _ in 0..<5 where !one.exists || one.frame.maxY > app.frame.height - 40 { drag(-0.2) }
+            for _ in 0..<5 where one.exists && one.frame.minY < card.frame.maxY + 8 { drag(0.15) }
+            XCTAssert(one.exists, name)
+            one.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); rest(0.8)
+            XCTAssertEqual(one.value as? String, "0", name)
+            shot("app-without-" + name)
+            one.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); rest(0.5)
+        }
         // Back up to the scenes, and along their row.
         let any = app.buttons["scene-surprise"], width = app.frame.width
-        for _ in 0..<5 where !any.exists || any.frame.minY < card.frame.maxY {
+        for _ in 0..<9 where !any.exists || any.frame.minY < card.frame.maxY {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         }
         for s in ["weather", "hills", "blossoms", "lanterns", "aurora", "beach", "fireflies"] {

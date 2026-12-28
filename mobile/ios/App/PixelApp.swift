@@ -10,18 +10,21 @@ struct PixelApp: App {
 final class Keeper: ObservableObject {
     @Published var wishes: Wishes { didSet { if wishes != oldValue { changed(oldValue) } } }
     @Published var forecast: Forecast?
+    @Published var away: Forecast?
     @Published var arrived = false
     private var later: Task<Void, Never>?
 
     init() {
         wishes = Shelf.wishes ?? Wishes()
         forecast = wishes.place.flatMap { Forecast.kept(for: $0) }
+        away = wishes.other.flatMap { Forecast.kept(for: $0) }
         look()
     }
     private func changed(_ old: Wishes) {
         Shelf.wishes = wishes
         arrived = false
         if wishes.place != old.place { forecast = wishes.place.flatMap { Forecast.kept(for: $0) }; Task { await refresh() } }
+        if wishes.other != old.other { away = wishes.other.flatMap { Forecast.kept(for: $0) }; Task { await refresh() } }
         // Once, when several things are changed in a row.
         later?.cancel()
         later = Task { [weak self] in
@@ -33,9 +36,14 @@ final class Keeper: ObservableObject {
     }
     func look() { arrived = Shelf.seen == wishes }
     func refresh() async {
-        guard let place = wishes.place else { return }
-        let new = await Forecast.get(for: place)
-        if place == wishes.place { forecast = new }
+        if let place = wishes.place {
+            let new = await Forecast.get(for: place)
+            if place == wishes.place { forecast = new }
+        }
+        if let other = wishes.other {
+            let new = await Forecast.get(for: other)
+            if other == wishes.other { away = new }
+        }
     }
 }
 
@@ -43,14 +51,15 @@ struct Home: View {
     @StateObject private var keeper = Keeper()
     @Environment(\.scenePhase) private var phase
     @State private var searching = false
+    @State private var searchingOther = false
 
     var body: some View {
-        let plan = CardPlan(keeper.wishes, forecast: keeper.forecast, at: Date(), tall: true)
+        let plan = CardPlan(keeper.wishes, forecast: keeper.forecast, away: keeper.away, at: Date(), tall: true)
         GeometryReader { g in
             // The card stays in sight while everything below it scrolls.
             let wide = min(g.size.width - 32, (g.size.height * 0.52) * 276 / 284)
             VStack(spacing: 0) {
-                LiveCard(wishes: keeper.wishes, forecast: keeper.forecast, wide: wide).padding(.top, 8)
+                LiveCard(wishes: keeper.wishes, forecast: keeper.forecast, away: keeper.away, wide: wide).padding(.top, 8)
                 ScrollView { controls(plan).padding(.horizontal, 20).padding(.vertical, 22) }
                     .scrollDismissesKeyboard(.interactively)
             }
@@ -60,6 +69,7 @@ struct Home: View {
         .tint(plan.ink)
         .foregroundStyle(plan.ink)
         .sheet(isPresented: $searching) { CitySearch { keeper.wishes.place = $0 } }
+        .sheet(isPresented: $searchingOther) { CitySearch { keeper.wishes.other = $0 } }
         .task(id: phase) { if phase == .active { keeper.look(); await keeper.refresh() } }
     }
 
@@ -92,6 +102,24 @@ struct Home: View {
                     row("Degrees") { pick($keeper.wishes.fahrenheit, [("\u{00b0}C", false), ("\u{00b0}F", true)]) }
                 }
             }
+            part("In the picture") {
+                VStack(spacing: 0) {
+                    turn("Two on the jetty", $keeper.wishes.couple, plan)
+                    line(plan)
+                    turn("The puppy", $keeper.wishes.puppy, plan)
+                    line(plan)
+                    turn("House across the lake", $keeper.wishes.house, plan)
+                    if keeper.wishes.house {
+                        Button { searchingOther = true } label: {
+                            row("Its lights come on in") { Text(keeper.wishes.other?.name ?? "Your city").opacity(keeper.wishes.other == nil ? 0.5 : 1) }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("other")
+                    }
+                    line(plan)
+                    turn("Shooting stars", $keeper.wishes.shooting, plan)
+                    if !Personal.own.stars.isEmpty { line(plan); turn("Your own stars", $keeper.wishes.stars, plan) }
+                    if !Personal.own.days.isEmpty { line(plan); turn("Special days", $keeper.wishes.days, plan) }
+                }
+            }
             part("On the home screen") {
                 Text("Hold an empty spot, tap Edit, then Add Widget, and look for Pixel Weather. On the large one, touch an hour to see it. Hold the widget and tap Edit Widget to give it settings of its own.")
                     .font(.hedvig(14)).lineSpacing(3).opacity(0.75)
@@ -108,6 +136,9 @@ struct Home: View {
     }
     private func row<V: View>(_ title: String, @ViewBuilder _ inside: () -> V) -> some View {
         HStack { Text(title); Spacer(minLength: 16); inside() }.frame(minHeight: 48)
+    }
+    private func turn(_ title: String, _ to: Binding<Bool>, _ plan: CardPlan) -> some View {
+        Toggle(title, isOn: to).tint(plan.soft).frame(minHeight: 48)
     }
     private func line(_ plan: CardPlan) -> some View { Rectangle().fill(plan.ink.opacity(0.14)).frame(height: 1) }
     private func pick<T: Hashable>(_ to: Binding<T>, _ all: [(String, T)]) -> some View {
@@ -136,18 +167,21 @@ extension Font {
 struct LiveCard: View {
     let wishes: Wishes
     let forecast: Forecast?
+    let away: Forecast?
     let wide: CGFloat
     @StateObject private var hand = Hand()
+    @StateObject private var falling = Falling()
 
     var body: some View {
         let cell = wide / 276
         TimelineView(.animation(minimumInterval: 1 / 24)) { clock in
             let now = clock.date, live = hour(now), look = hand.step(now, live)
-            let plan = CardPlan(wishes, forecast: forecast, at: now, look: look, tall: true)
+            let plan = CardPlan(wishes, forecast: forecast, away: away, at: now, look: look, tall: true)
             ZStack(alignment: .topLeading) {
                 if let image = picture(plan, now) {
                     Image(decorative: image, scale: 1).interpolation(.none).resizable()
                 }
+                if wishes.shooting { Canvas { into, _ in falling.draw(into, plan, now, cell) }.accessibilityHidden(true) }
                 Clock(plan: plan, cell: cell, alone: false)
                 Words(plan: plan, cell: cell)
             }

@@ -3,6 +3,7 @@
 // a few things that move. All movement starts over after Scene::LOOP seconds. Lengths are in units of the scene, 138
 // across; K cells make one.
 #pragma once
+#include <random>
 #include "Overlay.hpp"
 
 namespace pixel {
@@ -20,6 +21,8 @@ struct Extra
     double t = 0; int wordsRight = 98, wordsFoot = 70, numbersLeft = 134, numbersFoot = 93, top = 0, up = 0;
     /// The hour of a day from 6 to 20, its weather, how dark it is, how its inks are used, and the snow that lies.
     double H = 12, night = 0, settled = 0; Levels sky; Arr<double> tones;
+    /// What Own.hpp adds, before the lake mirrors the sky, over the land, and in ink. `quiet` keeps the lanterns down.
+    std::function<void()> onSky, onLand, onInk; bool quiet = false;
 
     explicit Extra(Look l) : look(l)
     {
@@ -32,12 +35,14 @@ struct Extra
         scene->Lonely = l == Look::Beach || l == Look::Hills;
         if (l == Look::Beach) scene->Dip = 0.5;
         if (l == Look::Aurora) scene->White = 0.75;
-        if (l == Look::Lanterns) scene->OnSky = [this] { Lanterns(); };
-        if (l == Look::Aurora) scene->OnSky = [this] { Curtains(); };
-        if (l == Look::Beach) { scene->OnAll = [this] { Surf(); }; scene->OnInk = [this] { Dry(); }; }
-        if (l == Look::Fireflies) scene->OnInk = [this] { Flies(); Butterflies(); };
-        if (l == Look::Blossoms) scene->OnInk = [this] { Petals(); };
-        if (l == Look::Hills) scene->OnAll = [this] { Valley(); };
+        scene->OnSky = [this] { if (look == Look::Lanterns) Lanterns(); if (look == Look::Aurora) Curtains(); if (onSky) onSky(); };
+        scene->OnAll = [this] { if (look == Look::Beach) Surf(); if (look == Look::Hills) Valley(); if (onLand) onLand(); };
+        scene->OnInk = [this] {
+            if (look == Look::Beach) Dry();
+            if (onInk) onInk();
+            if (look == Look::Fireflies) { Flies(); Butterflies(); }
+            if (look == Look::Blossoms) Petals();
+        };
     }
     /// Lights in the sky come with the dark, and go when the weather is bad.
     double Evening() const { return night * (1 - M::Smooth(0.4, 0.95, sky.Storm)) * (1 - 0.7 * sky.Fog); }
@@ -144,7 +149,7 @@ struct Extra
         // x, y, size. The large ones are near; none hangs behind the words.
         static const double L[] = { 13, 49, 4, 31, 44, 3, 60, 40, 3, 71, 57, 5, 86, 52, 3, 45, 58, 3, 101, 54, 2, 117, 53, 4, 131, 58, 3, 3, 60, 2, 58, 50, 2, 127, 50, 2 };
         const int n = (int)(sizeof L / sizeof *L);
-        if (much > 0.08)
+        if (much > 0.08 && !quiet)
             for (int i = 0; i < n; i += 3)
             {
                 double x = L[i] + std::sin(t * TURN + i) * 0.8, y = L[i + 1] + std::sin(t * TURN + i * 1.7) * (0.6 + L[i + 2] * 0.18);

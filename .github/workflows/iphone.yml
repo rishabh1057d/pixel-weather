@@ -52,7 +52,8 @@ jobs:
           mkdir -p build/Payload
           cp -R build/phone/Build/Products/Release-iphoneos/PixelWeather.app build/Payload/
           a=build/Payload/PixelWeather.app; w=$a/PlugIns/PixelWidget.appex
-          for f in PixelBlinds PixelOnce PixelUntil PixelNumbers HedvigLettersSans-Regular; do test -f $a/$f.ttf; test -f $w/$f.ttf; done
+          for f in PixelBlinds PixelOnce PixelUntil PixelRare PixelNumbers HedvigLettersSans-Regular; do test -f $a/$f.ttf; test -f $w/$f.ttf; done
+          test -f $a/Personal.json; test -f $w/Personal.json
           (cd build && zip -qry PixelWeather-plain.ipa Payload)
           # What the app asks of a phone travels in its signature, for the program that signs it anew.
           codesign -f -s - --entitlements App/App.entitlements $w
@@ -82,6 +83,9 @@ jobs:
       - run: command -v xcodegen || brew install xcodegen; xcodegen generate
       - name: Use it on a simulated phone
         run: |
+          # A made-up person, for whom today is a special day: hearts in the app, a party on the widget.
+          show=${{ matrix.part == 'App' && 'hearts' || 'party' }}
+          echo "{\"days\":[{\"on\":\"$(date +%m-%d)\",\"show\":\"$show\"}],\"stars\":[[0,0.3,1],[0.25,0.8,0.8],[0.5,0.4,0.9],[0.75,1,0.8],[1,0.2,1]],\"lines\":[[0,1],[1,2],[2,3],[3,4]]}" > Shared/Personal.json; cat Shared/Personal.json
           id=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[4-6]' | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$id" & 
           xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim CODE_SIGN_IDENTITY=- build-for-testing > build.log 2>&1 || { grep -E 'error:' build.log | sort -u | head -60; tail -5 build.log; exit 1; }

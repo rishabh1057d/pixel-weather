@@ -10,6 +10,10 @@ struct Wishes: Codable, Equatable {
     var fahrenheit = false
     /// Without them there is only the picture.
     var words = true
+    /// The small things in the picture, see Core/Own.hpp.
+    var couple = true, puppy = true, house = true, stars = true, shooting = true, days = true
+    /// Whose evening lights the house on the other shore; nil for the card's own.
+    var other: Place?
 
     init() {}
     // A field that an older version did not know keeps its first value.
@@ -21,6 +25,9 @@ struct Wishes: Codable, Equatable {
         clock24 = try c.decodeIfPresent(Bool.self, forKey: .clock24) ?? false
         fahrenheit = try c.decodeIfPresent(Bool.self, forKey: .fahrenheit) ?? false
         words = (try? c.decodeIfPresent(Bool.self, forKey: .words)) ?? true
+        func on(_ k: CodingKeys) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? true }
+        couple = on(.couple); puppy = on(.puppy); house = on(.house); stars = on(.stars); shooting = on(.shooting); days = on(.days)
+        other = try? c.decodeIfPresent(Place.self, forKey: .other)
     }
 }
 
