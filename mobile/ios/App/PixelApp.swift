@@ -1,23 +1,278 @@
 import SwiftUI
+import WidgetKit
 
 @main
 struct PixelApp: App {
-    var body: some Scene { WindowGroup { Home() } }
+    var body: some Scene { WindowGroup { Home().preferredColorScheme(.dark) } }
 }
 
-/// The same moving picture as in the widget, and how to add that.
+@MainActor
+final class Keeper: ObservableObject {
+    @Published var wishes: Wishes { didSet { if wishes != oldValue { changed(oldValue) } } }
+    @Published var forecast: Forecast?
+    @Published var arrived = false
+    private var later: Task<Void, Never>?
+
+    init() {
+        wishes = Shelf.wishes ?? Wishes()
+        forecast = wishes.place.flatMap { Forecast.kept(for: $0) }
+        look()
+    }
+    private func changed(_ old: Wishes) {
+        Shelf.wishes = wishes
+        arrived = false
+        if wishes.place != old.place { forecast = wishes.place.flatMap { Forecast.kept(for: $0) }; Task { await refresh() } }
+        // Not with every letter of a name.
+        later?.cancel()
+        later = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.8))
+            guard !Task.isCancelled else { return }
+            WidgetCenter.shared.reloadAllTimelines()
+            for _ in 0..<5 { try? await Task.sleep(for: .seconds(1.5)); if Task.isCancelled { return }; self?.look() }
+        }
+    }
+    func look() { arrived = Shelf.seen == wishes }
+    func refresh() async {
+        guard let place = wishes.place else { return }
+        let new = await Forecast.get(for: place)
+        if place == wishes.place { forecast = new }
+    }
+}
+
 struct Home: View {
-    private let start = Date(timeIntervalSinceNow: -60)
+    @StateObject private var keeper = Keeper()
+    @Environment(\.scenePhase) private var phase
+    @State private var searching = false
+    @FocusState private var naming: Bool
 
     var body: some View {
-        VStack(spacing: 24) {
-            Text("Pixel Weather test").font(.title2.bold())
-            MovingPicture(rate: 8, start: start, size: CGSize(width: 300, height: 308))
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            Text("Is the water moving above?\n\nThen hold an empty spot on the home screen, tap Edit, Add Widget, and look for Pixel Weather. Try Test A in the large size first, then Test B.")
-                .multilineTextAlignment(.center)
-            Text("iOS " + UIDevice.current.systemVersion).foregroundStyle(.secondary)
+        let plan = CardPlan(keeper.wishes, forecast: keeper.forecast, at: Date(), tall: true)
+        GeometryReader { g in
+            // The card stays in sight while everything below it scrolls.
+            let wide = min(g.size.width - 32, (g.size.height * 0.52) * 276 / 284)
+            VStack(spacing: 0) {
+                LiveCard(wishes: keeper.wishes, forecast: keeper.forecast, wide: wide).padding(.top, 8)
+                ScrollView { controls(plan).padding(.horizontal, 20).padding(.vertical, 22) }
+                    .scrollDismissesKeyboard(.interactively)
+            }
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
+        .background(plan.dark.ignoresSafeArea())
+        .tint(plan.ink)
+        .foregroundStyle(plan.ink)
+        .sheet(isPresented: $searching) { CitySearch { keeper.wishes.place = $0 } }
+        .task(id: phase) { if phase == .active { keeper.look(); await keeper.refresh() } }
+    }
+
+    private func controls(_ plan: CardPlan) -> some View {
+        VStack(alignment: .leading, spacing: 26) {
+            part("Scene") { ScenePicker(chosen: $keeper.wishes.scene, ink: plan.ink) }
+            part("Colours") {
+                HStack(spacing: 0) {
+                    ForEach(Colours.allCases) { c in
+                        Button { keeper.wishes.colours = c } label: {
+                            VStack(spacing: 6) {
+                                Circle().fill(swatch(c)).frame(width: 34, height: 34)
+                                    .overlay(Circle().stroke(plan.ink, lineWidth: keeper.wishes.colours == c ? 2 : 0).padding(-4))
+                                Text(c.title).font(.hedvig(12)).opacity(keeper.wishes.colours == c ? 1 : 0.65)
+                            }.frame(maxWidth: .infinity)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            part("Yours") {
+                VStack(spacing: 0) {
+                    row("Name") {
+                        TextField("", text: $keeper.wishes.name, prompt: Text("Your name").foregroundColor(plan.ink.opacity(0.4)))
+                            .multilineTextAlignment(.trailing).textContentType(.givenName).submitLabel(.done).focused($naming).accessibilityIdentifier("name")
+                    }
+                    line(plan)
+                    Button { searching = true } label: {
+                        row("City") { Text(keeper.wishes.place?.name ?? "Choose").opacity(keeper.wishes.place == nil ? 0.5 : 1) }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("city")
+                    line(plan)
+                    row("Words") { pick($keeper.wishes.amount, [("None", .none), ("Few", .few), ("More", .more)]) }
+                    line(plan)
+                    row("Big number") { pick($keeper.wishes.big, [("Time", .time), ("Weather", .temperature)]) }
+                    line(plan)
+                    row("Clock") { pick($keeper.wishes.clock24, [("12 h", false), ("24 h", true)]) }
+                    line(plan)
+                    row("Degrees") { pick($keeper.wishes.fahrenheit, [("\u{00b0}C", false), ("\u{00b0}F", true)]) }
+                }
+            }
+            part("On the home screen") {
+                Text("Hold an empty spot, tap Edit, then Add Widget, and look for Pixel Weather. On the large one, touch an hour to see it. Hold the widget and tap Edit Widget to give it settings of its own.")
+                    .font(.hedvig(14)).lineSpacing(3).opacity(0.75)
+                Text(keeper.arrived ? "Your widget has these settings." : "If the widget does not follow what you choose here, set it with Edit Widget.")
+                    .font(.hedvig(14)).opacity(0.75).accessibilityIdentifier("state")
+            }
+            Text("Your name stays on this phone. Weather by Open-Meteo.com (CC BY 4.0). Scene after chatcn (chatcn.dev).").font(.hedvig(12)).opacity(0.5)
+        }
+        .font(.hedvig(16))
+    }
+
+    private func part<V: View>(_ title: String, @ViewBuilder _ inside: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 12) { Text(title).font(.hedvig(20)).accessibilityAddTraits(.isHeader); inside() }
+    }
+    private func row<V: View>(_ title: String, @ViewBuilder _ inside: () -> V) -> some View {
+        HStack { Text(title); Spacer(minLength: 16); inside() }.frame(minHeight: 48)
+    }
+    private func line(_ plan: CardPlan) -> some View { Rectangle().fill(plan.ink.opacity(0.14)).frame(height: 1) }
+    private func pick<T: Hashable>(_ to: Binding<T>, _ all: [(String, T)]) -> some View {
+        Picker("", selection: to) { ForEach(all, id: \.1) { Text($0.0).tag($0.1) } }.pickerStyle(.segmented).fixedSize()
+    }
+    private func swatch(_ c: Colours) -> Color {
+        var w = keeper.wishes
+        w.colours = c
+        var ask = CardPlan(w, forecast: keeper.forecast, at: Date(), tall: true).ask
+        return Drawing(&ask, seconds: 0).word(2)
+    }
+}
+
+extension Font {
+    static func hedvig(_ size: CGFloat) -> Font { .custom("HedvigLettersSans-Regular", size: size) }
+}
+
+/// The card as the widget shows it. A finger drags the hour, and the sun, the sky and the colours go with it.
+struct LiveCard: View {
+    let wishes: Wishes
+    let forecast: Forecast?
+    let wide: CGFloat
+    @StateObject private var hand = Hand()
+
+    var body: some View {
+        let cell = wide / 276
+        TimelineView(.animation(minimumInterval: 1 / 24)) { clock in
+            let now = clock.date, live = hour(now), look = hand.step(now, live)
+            let plan = CardPlan(wishes, forecast: forecast, at: now, look: look, tall: true)
+            ZStack(alignment: .topLeading) {
+                if let image = picture(plan, now) {
+                    Image(decorative: image, scale: 1).interpolation(.none).resizable()
+                }
+                Words(plan: plan, cell: cell)
+            }
+        }
+        .frame(width: wide, height: 284 * cell)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 4)
+            .onChanged { hand.drag(to: pixel_hour(Double($0.location.x / cell))) }
+            .onEnded { _ in hand.release() })
+        .sensoryFeedback(.selection, trigger: hand.felt)
+        .accessibilityIdentifier("card")
+        .accessibilityLabel("The card. Drag to look through the day.")
+    }
+    private func hour(_ now: Date) -> Double { CardPlan(wishes, forecast: forecast, at: now, tall: true).ask.hour }
+    private func picture(_ plan: CardPlan, _ now: Date) -> CGImage? {
+        var ask = plan.ask
+        // Twelve steps a second, like the print it is.
+        let t = (now.timeIntervalSinceReferenceDate * 12).rounded(.down) / 12
+        return Drawing(&ask, seconds: t.truncatingRemainder(dividingBy: PIXEL_LOOP)).image
+    }
+}
+
+/// The hour in the hand: it follows the finger on a spring, stays a moment when let go, and glides back to now.
+@MainActor
+final class Hand: ObservableObject {
+    @Published private(set) var felt = 0
+    private var target: Double?
+    private var at = 0.0, speed = 0.0, last: Date?, freed: Date?
+
+    func drag(to h: Double) {
+        target = min(h, 23.6)
+        freed = nil
+        if Int(h.rounded()) != felt { felt = Int(h.rounded()) }
+    }
+    func release() { freed = Date() }
+
+    /// The hour to show, or nil for now.
+    func step(_ now: Date, _ live: Double) -> Double? {
+        guard let aim = target else { at = live; speed = 0; last = now; return nil }
+        let home = freed.map { now.timeIntervalSince($0) > 2.5 } ?? false, to = home ? live : aim
+        var dt = min(0.1, max(0, now.timeIntervalSince(last ?? now)))
+        last = now
+        while dt > 0 {
+            let d = min(dt, 1 / 240.0), k = home ? 30.0 : 160.0
+            speed += (-k * (at - to) - 2 * k.squareRoot() * speed) * d
+            at += speed * d
+            dt -= d
+        }
+        if home && abs(at - live) < 0.02 { target = nil; freed = nil; return nil }
+        return min(max(at, 0), 23.999)
+    }
+}
+
+struct ScenePicker: View {
+    @Binding var chosen: SceneChoice
+    let ink: Color
+    @State private var small: [SceneChoice: CGImage] = [:]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(SceneChoice.allCases) { s in
+                    Button { chosen = s } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Group {
+                                if let i = small[s] { Image(decorative: i, scale: 1).interpolation(.medium).resizable() } else { Color.white.opacity(0.08) }
+                            }
+                            .frame(width: 118, height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ink, lineWidth: chosen == s ? 2.5 : 0))
+                            Text(s.title).font(.hedvig(13)).opacity(chosen == s ? 1 : 0.65)
+                        }
+                    }.buttonStyle(.plain).accessibilityIdentifier("scene-" + s.rawValue)
+                }
+            }.padding(.horizontal, 20)
+        }
+        .padding(.horizontal, -20)
+        .task {
+            for s in SceneChoice.allCases {
+                var w = Wishes()
+                w.scene = s; w.amount = .none
+                var ask = CardPlan(w, forecast: nil, at: Date(), look: s == .surprise ? 19 : s == .weather ? 10 : s == .blossoms ? 13 : 9, tall: true).ask
+                if s == .surprise { ask.look = 0; ask.tint = 2 }
+                ask.rows = Int32(PIXEL_LAND)
+                small[s] = Drawing(&ask, seconds: 1).image?.cropping(to: CGRect(x: 0, y: 20, width: 276, height: 196))
+                await Task.yield()
+            }
+        }
+    }
+}
+
+struct CitySearch: View {
+    let take: (Place) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+    @State private var found: [Place] = []
+    @State private var note = "Type the name of your city."
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(found, id: \.self) { p in
+                    Button { take(p); dismiss() } label: {
+                        VStack(alignment: .leading, spacing: 2) { Text(p.name); Text(p.region).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
+                if found.isEmpty { Text(note).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("City").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "City")
+            .task(id: typed) { await search() }
+        }
+    }
+    private func search() async {
+        let name = typed.trimmingCharacters(in: .whitespaces)
+        guard name.count > 1 else { found = []; note = "Type the name of your city."; return }
+        try? await Task.sleep(for: .seconds(0.35))
+        if Task.isCancelled { return }
+        do {
+            let new = try await Forecast.find(name)
+            if Task.isCancelled { return }
+            found = new
+            note = "No place of that name. Check the spelling, or try a larger town nearby."
+        } catch { if !Task.isCancelled { found = []; note = "The search did not work. Check your connection and try again." } }
     }
 }

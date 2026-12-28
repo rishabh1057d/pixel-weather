@@ -1,71 +1,221 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
-struct Moment: TimelineEntry { let date: Date }
+// ---- what can be set by holding the widget ----
+enum SceneOption: String, AppEnum {
+    case app, surprise, weather, blossoms, lanterns, aurora, beach, fireflies
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Scene"
+    static var caseDisplayRepresentations: [SceneOption: DisplayRepresentation] = [
+        .app: "As in the app", .surprise: "Surprise me", .weather: "The weather", .blossoms: "Blossoms", .lanterns: "Lanterns",
+        .aurora: "Northern lights", .beach: "Beach sunset", .fireflies: "Fireflies"]
+}
+enum BigOption: String, AppEnum {
+    case app, time, temperature
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Big number"
+    static var caseDisplayRepresentations: [BigOption: DisplayRepresentation] = [.app: "As in the app", .time: "Time", .temperature: "Temperature"]
+}
+enum WordsOption: String, AppEnum {
+    case app, none, few, more
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Words"
+    static var caseDisplayRepresentations: [WordsOption: DisplayRepresentation] = [.app: "As in the app", .none: "Picture only", .few: "A few", .more: "More"]
+}
+enum ClockOption: String, AppEnum {
+    case app, twelve, twentyFour
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Clock"
+    static var caseDisplayRepresentations: [ClockOption: DisplayRepresentation] = [.app: "As in the app", .twelve: "12 hours", .twentyFour: "24 hours"]
+}
+enum UnitOption: String, AppEnum {
+    case app, celsius, fahrenheit
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Temperature in"
+    static var caseDisplayRepresentations: [UnitOption: DisplayRepresentation] = [.app: "As in the app", .celsius: "\u{00b0}C", .fahrenheit: "\u{00b0}F"]
+}
 
-struct Moments: TimelineProvider {
-    func placeholder(in context: Context) -> Moment { Moment(date: Date()) }
-    func getSnapshot(in context: Context, completion: @escaping (Moment) -> Void) { completion(Moment(date: Date())) }
-    func getTimeline(in context: Context, completion: @escaping (Timeline<Moment>) -> Void) {
-        let now = Date()
-        completion(Timeline(entries: [Moment(date: now)], policy: .after(now + 30 * 60)))
+struct CityEntity: AppEntity {
+    let id: String
+    let place: Place
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "City"
+    static var defaultQuery = CityQuery()
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(place.name)", subtitle: "\(place.region)") }
+
+    init(_ p: Place) {
+        place = p
+        id = (try? JSONEncoder().encode(p))?.base64EncodedString() ?? p.name
+    }
+    init?(id: String) {
+        guard let d = Data(base64Encoded: id), let p = try? JSONDecoder().decode(Place.self, from: d) else { return nil }
+        place = p
+        self.id = id
+    }
+}
+struct CityQuery: EntityStringQuery {
+    func entities(for identifiers: [String]) async throws -> [CityEntity] { identifiers.compactMap { CityEntity(id: $0) } }
+    func entities(matching string: String) async throws -> [CityEntity] {
+        string.count < 2 ? [] : try await Forecast.find(string).map { CityEntity($0) }
+    }
+    func suggestedEntities() async throws -> [CityEntity] { Shelf.wishes?.place.map { [CityEntity($0)] } ?? [] }
+}
+
+struct CardSettings: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Pixel Weather"
+    static var description = IntentDescription("Leave a field as it is to follow the app.")
+    @Parameter(title: "Name") var name: String?
+    @Parameter(title: "City") var city: CityEntity?
+    @Parameter(title: "Scene", default: .app) var scene: SceneOption
+    @Parameter(title: "Big number", default: .app) var big: BigOption
+    @Parameter(title: "Words", default: .app) var words: WordsOption
+    @Parameter(title: "Clock", default: .app) var clock: ClockOption
+    @Parameter(title: "Temperature in", default: .app) var unit: UnitOption
+
+    /// The app's wishes, with what is set here laid over them.
+    var wishes: Wishes {
+        var w = Shelf.wishes ?? Wishes()
+        if let name, !name.isEmpty { w.name = name }
+        if let city { w.place = city.place }
+        if let s = SceneChoice(rawValue: scene.rawValue) { w.scene = s }
+        if let b = Big(rawValue: big.rawValue) { w.big = b }
+        if let a = Amount(rawValue: words.rawValue) { w.amount = a }
+        if clock != .app { w.clock24 = clock == .twentyFour }
+        if unit != .app { w.fahrenheit = unit == .fahrenheit }
+        return w
     }
 }
 
-struct Card: View {
+// ---- touching the hours ----
+/// An hour that was touched, shown for a little while. It is the widget's own and need not reach the app.
+struct Look: Codable {
+    let hour: Double
+    let until: Date
+    private static let key = "look"
+    static var current: Look? {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Look.self, from: $0) }.flatMap { $0.until > Date() ? $0 : nil } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
+    }
+}
+struct LookAtHour: AppIntent {
+    static var title: LocalizedStringResource = "Look at an hour"
+    static var isDiscoverable = false
+    @Parameter(title: "Hour") var hour: Int
+    init() {}
+    init(_ h: Int) { hour = h }
+    func perform() async throws -> some IntentResult {
+        // A negative one is now.
+        Look.current = hour < 0 ? nil : Look(hour: Double(hour), until: Date() + 25)
+        return .result()
+    }
+}
+
+// ---- the timeline ----
+struct Moment: TimelineEntry {
+    let date: Date
+    let plan: CardPlan
+    let pictures: [UIImage]
     let rate: Int
-    let entry: Moment
+    let tall: Bool
+    let looking: Bool
+}
+
+struct Moments: AppIntentTimelineProvider {
+    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate: Int) -> Moment {
+        let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall)
+        let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : [{ var a = plan.ask; return Drawing(&a, seconds: 0).file }()].compactMap { $0 }
+        return Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
+    }
+    func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, Date(), context.family == .systemLarge, rate: 0) }
+    func snapshot(for settings: CardSettings, in context: Context) async -> Moment {
+        let w = settings.wishes
+        return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0)
+    }
+    func timeline(for settings: CardSettings, in context: Context) async -> Timeline<Moment> {
+        let began = Date(), w = settings.wishes, tall = context.family == .systemLarge
+        if let own = Shelf.wishes { Shelf.noteSeen(own) }
+        let look = tall ? Look.current : nil
+        var f: Forecast?
+        if let place = w.place {
+            // While an hour is looked at, what is kept will do.
+            if look != nil { f = Forecast.kept(for: place) }
+            if f == nil { f = await Forecast.get(for: place) }
+        }
+        let now = Date()
+        var o: [Moment] = []
+        if let look {
+            o = [moment(w, f, now, tall, look: look.hour, rate: 4), moment(w, f, look.until, tall, rate: 8)]
+        } else {
+            o = Self.times(from: now).enumerated().map { moment(w, f, $1, tall, rate: $0 < 2 ? 8 : 4) }
+        }
+        let next = look.map { $0.until + 20 * 60 } ?? now + (f == nil ? 15 * 60 : 45 * 60)
+        print("PixelWidget: \(o.count) moments, \(o.reduce(0) { $0 + $1.pictures.count }) pictures in \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(Self.memory()) MB")
+        return Timeline(entries: o, policy: .after(next))
+    }
+    /// Now, the times after it, and those at which the running clock has to begin anew.
+    static func times(from now: Date) -> [Date] {
+        var o = [now, now + 30 * 60, now + 60 * 60, now + 120 * 60]
+        let midnight = Calendar.current.startOfDay(for: now)
+        for turn in [0, 1, 5, 12, 13, 17, 22, 24, 25] {
+            let at = midnight + Double(turn) * 3600
+            // Half an hour is near enough, except for the clock's own turns.
+            if at > now, at < now + 120 * 60, let i = o.indices.dropFirst().min(by: { abs(o[$0].timeIntervalSince(at)) < abs(o[$1].timeIntervalSince(at)) }) { o[i] = at }
+        }
+        return Array(Set(o)).sorted()
+    }
+    /// What this process takes; a widget may have 30 MB.
+    static func memory() -> Int {
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) { p in p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return ok == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+    }
+}
+
+struct CardView: View {
+    let moment: Moment
 
     var body: some View {
         GeometryReader { g in
+            // The picture fills the card; what is over goes evenly from both sides.
+            let rows = CGFloat(moment.plan.ask.rows), cell = max(g.size.width / 276, g.size.height / rows)
+            let across = 276 * cell, down = rows * cell
             ZStack(alignment: .topLeading) {
-                MovingPicture(rate: rate, start: Moment.start(before: entry.date), size: g.size)
-                // The clock keeps time by itself.
-                Text(Moment.midnight(entry.date), style: .timer)
-                    .font(.system(size: 22, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color(red: 1, green: 0.93, blue: 0.75))
-                    .padding(16)
+                MovingPicture(pictures: moment.pictures, rate: moment.rate, start: MovingPicture.start(before: moment.date), size: CGSize(width: across, height: down))
+                Words(plan: moment.plan, cell: cell)
+                if moment.tall { Hours(looking: moment.looking, cell: cell) }
             }
+            .frame(width: across, height: down)
+            .offset(x: (g.size.width - across) / 2, y: (g.size.height - down) / 2)
         }
-        .containerBackground(Color(red: 0.03, green: 0.09, blue: 0.16), for: .widget)
+        .containerBackground(moment.plan.dark, for: .widget)
     }
 }
 
-extension Moment {
-    /// A whole multiple of the loop, a minute or so back.
-    static func start(before date: Date) -> Date {
-        let loop = Double(MovingPicture.seconds)
-        return Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / loop).rounded(.down) * loop - 60)
-    }
-    /// Counted from midnight, a timer is a clock with seconds.
-    static func midnight(_ date: Date) -> Date { Calendar.current.startOfDay(for: date) }
-}
+/// Unseen buttons over the bars: a touch shows that hour. A touch on the picture above goes back to now.
+struct Hours: View {
+    let looking: Bool
+    let cell: CGFloat
 
-struct SmoothWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "smooth", provider: Moments()) { Card(rate: 8, entry: $0) }
-            .configurationDisplayName("Test A: smooth")
-            .description("Eight pictures a second.")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
-            .contentMarginsDisabled()
-    }
-}
-
-struct LightWidget: Widget {
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "light", provider: Moments()) { Card(rate: 4, entry: $0) }
-            .configurationDisplayName("Test B: light")
-            .description("Four pictures a second.")
-            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
-            .contentMarginsDisabled()
+    var body: some View {
+        VStack(spacing: 0) {
+            if looking {
+                Button(intent: LookAtHour(-1)) { Color.white.opacity(0.001) }.buttonStyle(.plain).accessibilityLabel("Now")
+            } else { Color.clear }
+            HStack(spacing: 0) {
+                Color.clear.frame(width: (CGFloat(pixel_cell(0)) - 5) * cell)
+                ForEach(0..<24, id: \.self) { h in
+                    Button(intent: LookAtHour(h)) { Color.white.opacity(0.001) }
+                        .buttonStyle(.plain).frame(width: 10 * cell).accessibilityLabel(CardPlan.hour(Double(h), false))
+                }
+                Color.clear
+            }
+            .frame(height: 72 * cell)
+        }
     }
 }
 
 @main
-struct PixelWidgets: WidgetBundle {
-    var body: some Widget {
-        SmoothWidget()
-        LightWidget()
+struct PixelWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "card", intent: CardSettings.self, provider: Moments()) { CardView(moment: $0) }
+            .configurationDisplayName("Pixel Weather")
+            .description("A small pixel world that moves with the day. On the large one, touch an hour to see it.")
+            .supportedFamilies([.systemMedium, .systemLarge])
+            .contentMarginsDisabled()
     }
 }

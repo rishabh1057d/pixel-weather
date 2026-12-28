@@ -7,19 +7,24 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    GCC_OPTIMIZATION_LEVEL: "2"
+    SWIFT_OBJC_BRIDGING_HEADER: Shared/Bridge.h
 targets:
   PixelWeather:
     type: application
     platform: iOS
-    sources: [App, Widget/MovingPicture.swift, Widget/Frames, Widget/Fonts]
+    sources: [App, Shared, Core]
     dependencies:
       - target: PixelWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pixelweather.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
     info:
       path: build/App-Info.plist
       properties:
@@ -28,25 +33,40 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIAppFonts: [PixelBlinds.ttf]
+        UIAppFonts: [PixelBlinds.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
   PixelWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget]
+    sources: [Widget, Shared, Core]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pixelweather.ios.widget
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
     info:
       path: build/Widget-Info.plist
       properties:
         CFBundleDisplayName: Pixel Weather
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UIAppFonts: [PixelBlinds.ttf]
+        UIAppFonts: [PixelBlinds.ttf, PixelNumbers.ttf, HedvigLettersSans-Regular.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  Look:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: PixelWeather
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: ""
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   PixelWeather:
     build:
       targets:
         PixelWeather: all
+        Look: [test]
+    test:
+      config: Release
+      targets: [Look]

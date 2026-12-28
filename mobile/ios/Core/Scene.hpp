@@ -1,0 +1,1562 @@
+// Made from src/Scene.cs by mobile/ios/tools/port.py. A port, see NOTICE.md for the original.
+#pragma once
+#include <functional>
+#include "sharp.hpp"
+
+namespace pixel {
+// The landscape: a lake, a mountain, a cottage and the sky, printed in four inks through an ordered
+// 8 by 8 screen. This is a C# port, see NOTICE.md for the original.
+// Everything is a pure function of the forecast, the hour and a stepped clock.
+
+enum class Sky { Clear, PartlyCloudy, Cloudy, Rain, Storm, Snow, Wind, Fog };
+
+struct HourEntry
+{
+    HourEntry() : Temp(0), Condition(Sky::Clear), Intensity(-1) {}
+    double Temp;
+    Sky Condition;
+    double Intensity; // negative: not given
+    HourEntry(double temp, Sky c, double i) { Temp = temp; Condition = c; Intensity = i; }
+};
+
+struct Levels { double Storm = 0, Rain = 0, Bolt = 0, Snow = 0, Fog = 0, Wind = 0; };
+
+struct M
+{
+    static double Clamp(double v, double a, double b) { return Math::Min(b, Math::Max(a, v)); }
+    template <class A, class B, class C> static auto Clamp(A v, B a, C b) { return Clamp((double)v, (double)a, (double)b); }
+    static int Clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
+    static double Clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    static double Lerp(double a, double b, double t) { return a + (b - a) * t; }
+    static double Smooth(double a, double b, double v)
+    {
+        double t = Clamp((v - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+    /// <summary>Rounds halves up, as JavaScript does.</summary>
+    static int Round(double v) { return (int)Math::Floor(v + 0.5); }
+    static int Floor(double v) { return (int)Math::Floor(v); }
+    static double Hypot(double x, double y) { return Math::Sqrt(x * x + y * y); }
+
+    static Arr<float> MakeBayer()
+    {
+        Arr<float> b = Arr<float>(64);
+        for (int i = 0; i < 64; i++)
+        {
+            int x = i & 7, y = i >> 3, v = 0;
+            for (int bit = 0; bit < 3; bit++)
+            {
+                int bx = (x >> bit) & 1, by = (y >> bit) & 1;
+                v = v * 4 + (by != 0 ? (bx != 0 ? 1 : 3) : bx != 0 ? 2 : 0);
+            }
+            b[i] = (v + 0.5f) / 64.0f;
+        }
+        return b;
+    }
+    inline static const Arr<float> Bayer = MakeBayer();
+    static double Screen(int x, int y) { return Bayer[(y & 7) * 8 + (x & 7)]; }
+
+    static double Hash(long long x, long long y)
+    {
+
+        {
+            uint32_t h = (uint32_t)(x * 374761393LL + y * 668265263LL);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return (h ^ (h >> 16)) / 4294967296.0;
+        }
+    }
+    static double Noise(double x, double y)
+    {
+        double fx = Math::Floor(x), fy = Math::Floor(y);
+        long long xi = (long long)fx, yi = (long long)fy;
+        double u = x - fx, v = y - fy;
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        return Lerp(Lerp(Hash(xi, yi), Hash(xi + 1, yi), u),
+                    Lerp(Hash(xi, yi + 1), Hash(xi + 1, yi + 1), u), v);
+    }
+    static double Fbm(double x, double y)
+    {
+        return Noise(x, y) * 0.55 + Noise(x * 2.1, y * 2.1) * 0.3 + Noise(x * 4.3, y * 4.3) * 0.15;
+    }
+    /// <summary>A smooth line through points given as a flat list: x, y, x, y.</summary>
+    static double Ridge(Arr<double> p, double x)
+    {
+        int i = 0;
+        while (i < p.Length - 4 && x > p[i + 2]) i += 2;
+        double x0 = p[i], x1 = p[i + 2];
+        double k = Smooth(x0, x1, x) * 0.35 + Clamp((x - x0) / (x1 - x0), 0, 1) * 0.65;
+        return Lerp(p[i + 1], p[i + 3], k);
+    }
+    static double Keyed(Arr<double> p, double x)
+    {
+        for (int i = 0; i < p.Length - 2; i += 2)
+            if (x <= p[i + 2]) return Lerp(p[i + 1], p[i + 3], Smooth(p[i], p[i + 2], x));
+        return p[p.Length - 1];
+    }
+};
+
+struct Rng
+{
+    uint32_t a;
+    Rng(int seed) { a = (uint32_t)seed; }
+    double Next()
+    {
+
+        {
+            a = a + 0x6d2b79f5;
+            uint32_t t = (a ^ (a >> 15)) * (1 | a);
+            t = (t + (t ^ (t >> 7)) * (61 | t)) ^ t;
+            return (t ^ (t >> 14)) / 4294967296.0;
+        }
+    }
+};
+
+/// <summary>Four inks from dark to light, the ground, and the shadow on it, with how they are used.</summary>
+struct Inks
+{
+    Arr<Arr<double>> Lab;
+    Arr<Arr<int>> Rgb;
+    /// <summary>top, horizon, curve, gain, lift, haze, glow, halo, cloud, mist, glitter</summary>
+    Arr<double> Tone;
+
+    Inks() {}
+    Inks(const char* hexes, Arr<double> tone)
+    {
+        Lab = Arr<Arr<double>>(((int)std::strlen(hexes) + 1) / 7);
+        for (int i = 0; i < Lab.Length; i++) Lab[i] = HexToLab(hexes + i * 7);
+        Tone = tone;
+        Fill();
+    }
+    /// <summary>The same light in other colours.</summary>
+    Inks(Arr<Arr<double>> lab, Arr<double> tone) { Lab = lab; Tone = tone; Fill(); }
+    void Fill()
+    {
+        bool light = Lab[4][0] > 0.5;
+        Arr<double> shadow = Mix(Lab[4], Lab[light ? 1 : 0], light ? 0.26 : 0.6);
+        Rgb = Arr<Arr<int>>(Lab.Length + 1);
+        for (int i = 0; i < Lab.Length; i++) Rgb[i] = ToRgb(Lab[i]);
+        Rgb[Lab.Length] = ToRgb(shadow);
+    }
+    static double ToLinear(double c) { return c <= 0.04045 ? c / 12.92 : Math::Pow((c + 0.055) / 1.055, 2.4); }
+    static double ToGamma(double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * Math::Pow(c, 1 / 2.4) - 0.055; }
+    static Arr<double> HexToLab(const char* x)
+    {
+        int v = (int)std::strtol(std::string(x, 6).c_str(), nullptr, 16);
+        return LabOf(v >> 16, v >> 8 & 255, v & 255);
+    }
+    static Arr<double> LabOf(int red, int green, int blue)
+    {
+        double r = ToLinear(red / 255.0), g = ToLinear(green / 255.0), b = ToLinear(blue / 255.0);
+        double l = Math::Pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1 / 3.0);
+        double m = Math::Pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1 / 3.0);
+        double s = Math::Pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1 / 3.0);
+        return Arr<double>{
+            0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s };
+    }
+    static int Channel(double c)
+    {
+        return M::Round(255 * M::Clamp(ToGamma(M::Clamp(c, 0, 1)), 0, 1));
+    }
+    static Arr<int> ToRgb(Arr<double> q)
+    {
+        double l = q[0] + 0.3963377774 * q[1] + 0.2158037573 * q[2];
+        double m = q[0] - 0.1055613458 * q[1] - 0.0638541728 * q[2];
+        double s = q[0] - 0.0894841775 * q[1] - 1.291485548 * q[2];
+        l = l * l * l; m = m * m * m; s = s * s * s;
+        return Arr<int>{
+            Channel(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+            Channel(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+            Channel(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s) };
+    }
+    /// <summary>A colour as vivid as asked for, or as a screen can show at that lightness.</summary>
+    static Arr<double> Within(double l, double c, double h)
+    {
+        Arr<double> q;
+        for (int n = 0; n < 40; n++)
+        {
+            q = Arr<double>{ l, c * Math::Cos(h), c * Math::Sin(h) };
+            double x = q[0] + 0.3963377774 * q[1] + 0.2158037573 * q[2], y = q[0] - 0.1055613458 * q[1] - 0.0638541728 * q[2], z = q[0] - 0.0894841775 * q[1] - 1.291485548 * q[2];
+            x = x * x * x; y = y * y * y; z = z * z * z;
+            double r = 4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, g = -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, b = -0.0041960863 * x - 0.7034186147 * y + 1.707614701 * z;
+            if (Math::Min(r, Math::Min(g, b)) > -0.002 && Math::Max(r, Math::Max(g, b)) < 1.002) break;
+            c *= 0.93;
+        }
+        return q;
+    }
+    static Arr<double> Mix(Arr<double> a, Arr<double> b, double t)
+    {
+        Arr<double> o = Arr<double>(a.Length);
+        for (int i = 0; i < o.Length; i++) o[i] = M::Lerp(a[i], b[i], t);
+        return o;
+    }
+};
+
+struct Stop
+{
+    Stop() : H(0) {}
+    double H;
+    Inks Set;
+    Stop(double h, Inks set) { H = h; Set = set; }
+};
+
+/// <summary>
+/// The colours of a wallpaper, and how the day's inks lean towards them. How light an ink is barely changes, as the
+/// picture and the words rest on that; its hue turns to one of two of the wallpaper's own, and it is as vivid as the wallpaper is.
+/// </summary>
+struct Tint
+{
+    static constexpr double COOL = 235, WARM = 45, APART = 50, ACROSS = 110;
+    double cool, warm, vivid, bright;
+
+    /// <summary>The way from one hue to another, -180 to 180.</summary>
+    static double Turn(double from, double to)
+    {
+        double d = Mod(to - from, 360);
+        return d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+    }
+    static double Hue(Arr<double> q) { return Math::Atan2(q[2], q[1]) * 180 / Math::PI; }
+
+    /// <summary>From colours of the wallpaper and how much of it each one takes.</summary>
+    Tint(Arr<Arr<double>> lab, Arr<double> weight)
+    {
+        Arr<double> bins = Arr<double>(36);
+        double all = 0, sum = 0, l = 0;
+        for (int i = 0; i < lab.Length; i++)
+        {
+            double c = M::Hypot(lab[i][1], lab[i][2]), h = Hue(lab[i]);
+            all += weight[i]; sum += weight[i] * c; l += weight[i] * lab[i][0];
+            // Almost grey has no hue to speak of.
+            double w = weight[i] * Math::Max(0, c - 0.008);
+            for (int b = 0; b < 36; b++) bins[b] += w * Math::Max(0, 1 - Math::Abs(Turn(h, b * 10)) / 25);
+        }
+        l /= all;
+        int first = 0;
+        for (int b = 1; b < 36; b++) if (bins[b] > bins[first]) first = b;
+        int second = -1;
+        for (int b = 0; b < 36; b++)
+            if (Math::Abs(Turn(first * 10, b * 10)) >= APART && bins[b] > bins[first] * 0.12 && (second < 0 || bins[b] > bins[second])) second = b;
+        double one = first * 10, two = second * 10;
+        if (bins[first] <= 0) { cool = COOL; warm = WARM; }
+        else if (second >= 0)
+        {
+            // The way round that keeps sunsets the warmer.
+            bool swap = Math::Abs(Turn(COOL, one)) + Math::Abs(Turn(WARM, two)) > Math::Abs(Turn(COOL, two)) + Math::Abs(Turn(WARM, one));
+            cool = swap ? two : one;
+            warm = swap ? one : two;
+        }
+        else if (Math::Abs(Turn(COOL, one)) < Math::Abs(Turn(WARM, one)))
+        {
+            cool = one;
+            warm = one + M::Clamp(Turn(one, WARM), -ACROSS, ACROSS);
+        }
+        else
+        {
+            warm = one;
+            cool = one + M::Clamp(Turn(one, COOL), -ACROSS, ACROSS);
+        }
+        vivid = M::Clamp01(sum / all / 0.1);
+        bright = l > 0.4 ? Math::Min(1, (l - 0.4) / 0.35) : (l - 0.4) / 0.4;
+    }
+
+    Inks Dye(const Inks& set) const
+    {
+        Arr<Arr<double>> o = Arr<Arr<double>>(set.Lab.Length);
+        for (int i = 0; i < o.Length; i++)
+        {
+            Arr<double> q = set.Lab[i];
+            double l = q[0], c = M::Hypot(q[1], q[2]) * M::Lerp(0.4, 1.2, vivid), h = Hue(q);
+            double to = Math::Abs(Turn(WARM, h)) < 75 ? warm : cool;
+            // A quarter of the way it came from stays, so that no two hours look the same.
+            h = (to + M::Clamp(Turn(to, h) * 0.25, -25, 25)) * Math::PI / 180;
+            // By a bright wallpaper the dark is less deep, by a dark one the light a little less glaring.
+            l += bright > 0 ? bright * 0.2 * (1 - l) * (1 - l) : bright * 0.05 * l;
+            o[i] = Inks::Within(l, c, h);
+        }
+        return Inks(o, set.Tone);
+    }
+};
+
+struct Palette
+{
+    Arr<Arr<int>> A, B, Mix;
+    /// <summary>How far the second set has come in, 0 to 1.</summary>
+    double Wave;
+    Arr<double> Tone;
+};
+
+struct Body { double X, Y; bool Up; };
+
+/// <summary>Sun, moon and the light of the day. H is always a solar hour.</summary>
+struct Light
+{
+    inline static const Arr<double> Fair = { 0, 0, 6, 0.2, 8, 0.4, 10, 0.85, 12, 1, 14, 1, 17, 0.9, 19.5, 0.75, 21, 0.12, 24, 0 };
+    static double FairAt(double H) { return M::Keyed(Fair, H); }
+    static double NightAt(double H) { return 1 - M::Smooth(4.6, 6.4, H) * (1 - M::Smooth(19.4, 21, H)); }
+    static double LampAt(double H, double gloom)
+    {
+        return M::Clamp(1 - M::Smooth(5.8, 6.6, H) + M::Smooth(0.05, 0.9, gloom) + M::Smooth(18.4, 19.2, H), 0, 1);
+    }
+    static Body SunAt(double H)
+    {
+        double t = (H - 6) / 14;
+        Body b;
+        b.X = M::Lerp(8, 90, t) + 10 * Math::Sin(Math::PI * M::Clamp(t, 0, 1));
+        b.Y = 62 - 43 * Math::Sin(Math::PI * M::Clamp(t, -0.2, 1.2));
+        b.Up = t > -0.1 && t < 1.1;
+        return b;
+    }
+    static Body MoonAt(double H)
+    {
+        double t = ((H < 12 ? H + 24 : H) - 18.6) / 11.4;
+        Body b;
+        b.X = M::Lerp(14, 88, t);
+        b.Y = 64 - 40 * Math::Sin(Math::PI * M::Clamp(t, -0.2, 1.2));
+        b.Up = t > -0.05 && t < 1.05;
+        return b;
+    }
+    static Body LightAt(double H) { return H > 5 && H < 20.6 ? SunAt(H) : MoonAt(H); }
+};
+
+/// <summary>A forecast for one day, turned into curves.</summary>
+struct Day
+{
+    Arr<HourEntry> Hours;
+    int Last, Bars;
+    double Sunrise, Sunset;
+    /// <summary>When the sun really sets. The scene's own sunset leaves room for the night.</summary>
+    double sets;
+    bool dark, bright;
+    Arr<Levels> levels;
+    double low, range;
+    Arr<Stop> stops;
+    Arr<double> marksReal, marksSolar;
+
+    static constexpr double SUNRISE = 6, SUNSET = 20 + 2 / 60.0;
+    inline static const Arr<double> Solid = { 0, SUNRISE, SUNSET, 24 };
+    // Near the poles the sun can stay away or stay up. From one midnight to the next the moon crosses the sky then, or the sun does.
+    inline static const Arr<double> Even = { 0, 8, 16, 24 }, Dark = { 21, 21 + 7 / 3.0, 21 + 14 / 3.0, 28 }, Bright = { 7, 11, 15, 19 };
+    /// <summary>The forecast says that the sun stays away with a sunset at its sunrise, and that it stays up with one a whole day later.</summary>
+    static bool StaysDown(double sunrise, double sunset) { return sunset == sunrise; }
+    static bool StaysUp(double sunrise, double sunset) { return sunset - sunrise >= 24; }
+
+    Day(Arr<HourEntry> hourly, double sunriseAt, double sunsetAt, bool fahrenheit)
+    {
+        Hours = hourly;
+        Last = hourly.Length - 1;
+        Bars = Math::Min(24, hourly.Length);
+        Sunrise = M::Clamp(std::isnan(sunriseAt) ? SUNRISE : sunriseAt, 0.5, 21);
+        double set = std::isnan(sunsetAt) ? SUNSET : sunsetAt;
+        // In a northern June the sun sets after midnight.
+        Sunset = M::Clamp(set < Sunrise ? set + 24 : set, Sunrise + 2, 23.5);
+        dark = StaysDown(sunriseAt, sunsetAt);
+        bright = StaysUp(sunriseAt, sunsetAt);
+        sets = dark || bright ? NAN : set < sunriseAt ? Sunset : set;
+        levels = Arr<Levels>(Hours.Length);
+        double hi = -1.7976931348623157e308;
+        low = 1.7976931348623157e308;
+        for (int i = 0; i < Hours.Length; i++)
+        {
+            levels[i] = LevelsOf(Hours[i]);
+            low = Math::Min(low, Hours[i].Temp);
+            hi = Math::Max(hi, Hours[i].Temp);
+        }
+        range = Math::Max(fahrenheit ? 25.2 : 14, hi - low);
+        marksReal = dark || bright ? Even : Arr<double>{ 0, Sunrise, Sunset, 24 };
+        marksSolar = dark ? Dark : bright ? Bright : Solid;
+        stops = CreateStops();
+    }
+
+    static Levels LevelsOf(HourEntry e)
+    {
+        Levels v = Levels();
+        Sky c = e.Condition;
+        double i = M::Clamp(e.Intensity >= 0 ? e.Intensity : (c == Sky::Rain || c == Sky::Snow ? 0.75 : 1), 0, 1);
+        switch (c)
+        {
+            case Sky::PartlyCloudy: v.Storm = 0.18 * i; break;
+            case Sky::Cloudy: v.Storm = 0.82 * i; break;
+            case Sky::Rain: v.Storm = M::Lerp(0.75, 1, i); v.Rain = i; break;
+            case Sky::Storm: v.Storm = 1; v.Rain = i; v.Bolt = 1; break;
+            case Sky::Snow: v.Storm = M::Lerp(0.6, 0.9, i); v.Snow = i; break;
+            case Sky::Fog: v.Fog = i; break;
+            case Sky::Wind: v.Storm = 0.12 * i; v.Wind = i; break;
+        }
+        return v;
+    }
+
+    void Span(double h, int& a, int& b, double& f)
+    {
+        a = M::Clamp(M::Floor(h), 0, Math::Max(0, Last - 1));
+        b = Math::Min(Last, a + 1);
+        f = M::Clamp(h - a, 0, 1);
+    }
+    double Temp(double h)
+    {
+        int a, b; double f;
+        Span(h, a, b, f);
+        return M::Lerp(Hours[a].Temp, Hours[b].Temp, f);
+    }
+    Levels LevelsAt(double h)
+    {
+        int a, b; double f;
+        Span(h, a, b, f);
+        // Weather arrives a little after the hour turns, then quickly.
+        double k = M::Smooth(0.25, 1, f);
+        Levels p = levels[a], q = levels[b], o;
+        o.Storm = M::Lerp(p.Storm, q.Storm, k);
+        o.Rain = M::Lerp(p.Rain, q.Rain, k);
+        o.Bolt = M::Lerp(p.Bolt, q.Bolt, k);
+        o.Snow = M::Lerp(p.Snow, q.Snow, k);
+        o.Fog = M::Lerp(p.Fog, q.Fog, k);
+        o.Wind = M::Lerp(p.Wind, q.Wind, k);
+        return o;
+    }
+    /// <summary>How much snow lies on the land. It stays for the day.</summary>
+    double Settled(double h)
+    {
+        double sum = 0;
+        for (int i = 0; i < levels.Length; i++)
+            if (levels[i].Snow != 0 && i <= h) sum += levels[i].Snow * (i == 0 ? 1.5 : Math::Min(1, h - i));
+        return M::Clamp(sum / 1.5, 0, 1);
+    }
+    static double Warp(Arr<double> from, Arr<double> to, double v)
+    {
+        int i = 0;
+        while (i < 2 && v > from[i + 1]) i++;
+        return to[i] + ((v - from[i]) / (from[i + 1] - from[i])) * (to[i + 1] - to[i]);
+    }
+    /// <summary>The same moment on a day that runs from 6 to 20.</summary>
+    double Solar(double h) { return Warp(marksReal, marksSolar, h); }
+    double Clock(double h) { return Warp(marksSolar, marksReal, h); }
+    double Rise(double h) { return ((Temp(h) - low) / range) * 12.04; }
+
+    // ---- inks ----
+    static constexpr const char* NIGHT = "0a1526 17375a 5b8fa8 f7e6b4 14293f";
+    inline static const Arr<Stop> ClearDay = {
+        Stop(0, Inks(NIGHT, Arr<double>{0.04, 1.95, 1.75, 0.62, 0, 0.06, 0, 10, 1.1, 1.4, 1})),
+        Stop(4.2, Inks("0c1a30 1b4268 6a9db3 f8e4b9 1b3850", Arr<double>{0.2, 2, 1.6, 0.6, 0.03, 0.1, 0.2, 12, 1.3, 1.7, 1})),
+        Stop(5.6, Inks("14233c 2f5d7e e79a86 ffe2bb 6f8796", Arr<double>{0.75, 2.15, 1.6, 0.46, 0.05, 0.2, 0.8, 14, 1.7, 2.1, 0.8})),
+        Stop(7, Inks("26304a c5545a f9a47c ffeac4 f5cba9", Arr<double>{1, 2.3, 1.5, 0.68, 0.1, 0.2, 0.9, 10, 2.5, 2.6, 1.1})),
+        Stop(8.2, Inks("1c4049 4f9585 f5c389 fff1cb f3dcb0", Arr<double>{1, 2.45, 1.45, 0.78, 0.1, 0.24, 0.9, 11, 2.7, 2.7, 1})),
+        Stop(9.6, Inks("133e49 168a94 86cfc2 fff2ce f0e4ba", Arr<double>{1, 2.5, 1.5, 0.95, 0.1, 0.22, 0.8, 10, 3, 2.7, 1})),
+        Stop(12, Inks("10394c 1576a8 78c4cb fff6da ebe2c0", Arr<double>{1, 2.4, 1.6, 1, 0.05, 0.15, 0.75, 9, 3.1, 2.6, 0.9})),
+        Stop(15.2, Inks("15414c 1c7f93 8accbd fff3cf ede3bb", Arr<double>{1, 2.45, 1.55, 0.95, 0.08, 0.2, 0.8, 10, 3, 2.6, 1})),
+        Stop(17.7, Inks("1a3138 2c7a74 ecb559 fff1c0 efcf93", Arr<double>{1, 2.4, 1.3, 0.75, 0.05, 0.15, 0.9, 12, 2.5, 2.4, 1.1})),
+        Stop(19, Inks("2b1a20 a9372b f3923a ffe196 f1b871", Arr<double>{1, 2.3, 1.3, 0.56, 0, 0.12, 1, 12, 2.3, 2.4, 1.2})),
+        Stop(20.3, Inks("141c2e 30506f e07a66 ffd9a2 c98873", Arr<double>{0.7, 2.35, 1.7, 0.42, 0, 0.08, 0.6, 14, 1.6, 2, 0.9})),
+        Stop(21.5, Inks("0b1628 193b60 5f94ad f9e6b2 172e47", Arr<double>{0.08, 2, 1.75, 0.62, 0, 0.06, 0, 10, 1.2, 1.5, 1})),
+        Stop(24, Inks(NIGHT, Arr<double>{0.04, 1.95, 1.75, 0.62, 0, 0.06, 0, 10, 1.1, 1.4, 1})),
+    };
+    inline static const Inks OVERCAST = Inks("17394a 2b7293 86b9bb fbf0d4 d9d5b9", Arr<double>{1, 2.3, 1.5, 0.92, 0.05, 0.2, 0.7, 10, 2.8, 2.5, 0.8});
+    inline static const Inks WET = Inks("13222b 35575f 82a39b eae7c8 93a79c", Arr<double>{0.8, 1.92, 1, 0.66, 0.05, 0.3, 0.3, 10, 1.9, 2, 0.3});
+    inline static const Inks DRYING = Inks("14272c 36625e 9bae86 f3eabd aeb78f", Arr<double>{0.85, 2.3, 1, 0.72, 0.05, 0.25, 0.5, 12, 2, 2, 0.5});
+    inline static const Inks SNOWY = Inks("1a2c40 4b6d8c a9c4d3 fbf8ee cddae2", Arr<double>{0.8, 2.1, 1.1, 0.8, 0.12, 0.3, 0.3, 10, 2.2, 2.4, 0.3});
+    inline static const Inks FOGGY = Inks("22313a 5a757f b3c1bd f4f0df c8cfc8", Arr<double>{0.9, 2.2, 1.1, 0.7, 0.12, 0.4, 0.3, 12, 2.2, 2.4, 0.3});
+
+    /// <summary>Lays other inks over some hours. Midnight stays night, unless the sun is up then too.</summary>
+    List<Stop> Cover(List<Stop> stops, double from, double to, List<Stop> add)
+    {
+        List<Stop> o = List<Stop>();
+        for (Stop s : stops) if (s.H < from || s.H > to || (!bright && (s.H == 0 || s.H == 24))) o.Add(s);
+        for (Stop s : add) if (bright || (s.H > 0.1 && s.H < 23.9)) o.Add(s);
+        return o;
+    }
+    bool ByDay(double h) { double s = Solar(h); return s > 6.6 && s < 19.6; }
+    static bool On(Arr<bool> on, int i) { return i >= 0 && i < on.Length && on[i]; }
+    /// <summary>Runs of hours. A dry hour between two showers is not a new sky.</summary>
+    static List<Arr<int>> Runs(Arr<bool> on)
+    {
+        List<Arr<int>> o = List<Arr<int>>();
+        for (int s = 0; s < on.Length; s++)
+        {
+            if (!on[s]) continue;
+            int e = s;
+            while (On(on, e + 1) || On(on, e + 2)) e++;
+            o.Add(Arr<int>{ s, e });
+            s = e;
+        }
+        return o;
+    }
+    Inks Kind(int h) { return levels[h].Snow > levels[h].Rain ? SNOWY : WET; }
+
+    Arr<Stop> CreateStops()
+    {
+        List<Stop> all = List<Stop>();
+        if (dark) { all.Add(ClearDay[0]); all.Add(ClearDay[ClearDay.Length - 1]); }
+        else for (Stop c : ClearDay)
+        {
+            double h = Clock(c.H), H = Solar(h);
+            // No pink sky under a storm.
+            bool edge = Math::Abs(H - 5.6) < 0.05 || Math::Abs(H - 20.3) < 0.05;
+            if (!edge || LevelsAt(h).Storm < 0.55) all.Add(Stop(h, c.Set));
+        }
+        int n = levels.Length;
+        Arr<bool> falls = Arr<bool>(n), grey = Arr<bool>(n), fog = Arr<bool>(n);
+        for (int h = 0; h < n; h++) falls[h] = ByDay(h) && Math::Max(levels[h].Rain, levels[h].Snow) > 0.1;
+        for (int h = 0; h < n; h++)
+        {
+            grey[h] = ByDay(h) && levels[h].Storm > 0.6 && !On(falls, h - 1) && !falls[h] && !On(falls, h + 1);
+            fog[h] = ByDay(h) && Solar(h) > 8.6 && levels[h].Fog > 0.5;
+        }
+        for (int pass = 0; pass < 2; pass++)
+            for (Arr<int> run : Runs(pass == 0 ? grey : fog))
+            {
+                Inks set = pass == 0 ? OVERCAST : FOGGY;
+                List<Stop> add = List<Stop>();
+                add.Add(Stop(run[0], set));
+                if (run[1] != run[0]) add.Add(Stop(run[1], set));
+                all = Cover(all, run[0] - 0.7, run[1] + 0.7, add);
+            }
+        for (Arr<int> run : Runs(falls))
+        {
+            int s = run[0], e = run[1];
+            double from = s - 1.4, to = e > s ? e + 0.5 : e + 1.2;
+            List<Stop> add = List<Stop>();
+            if (ByDay(from)) add.Add(Stop(from, OVERCAST));
+            int end = Math::Max(s, e - 1);
+            for (int h = s; h <= end; h++)
+                if (h == s || h == end || Kind(h).Lab.p != Kind(h - 1).Lab.p) add.Add(Stop(h, Kind(h)));
+            if (ByDay(to)) add.Add(Stop(to, Kind(end).Lab.p == SNOWY.Lab.p ? OVERCAST : DRYING));
+            all = Cover(all, from - 0.3, to + 0.3, add);
+        }
+        // A stable sort.
+        for (int i = 1; i < all.Count(); i++)
+        {
+            Stop v = all[i];
+            int j = i - 1;
+            while (j >= 0 && all[j].H > v.H) { all[j + 1] = all[j]; j--; }
+            all[j + 1] = v;
+        }
+        List<Stop> kept = List<Stop>();
+        for (int i = 0; i < all.Count(); i++) if (i == 0 || all[i].H - all[i - 1].H > 0.05) kept.Add(all[i]);
+        return kept.ToArray();
+    }
+
+    /// <summary>Gives the day the colours of a wallpaper.</summary>
+    void Dress(const Tint& t)
+    {
+        for (int i = 0; i < stops.Length; i++) stops[i] = Stop(stops[i].H, t.Dye(stops[i].Set));
+    }
+
+    Palette PaletteAt(double h)
+    {
+        int i = 0;
+        while (i < stops.Length - 2 && h > stops[i + 1].H) i++;
+        Stop a = stops[i], b = stops[i + 1];
+        double k = (h - a.H) / (b.H - a.H), t = M::Smooth(0, 1, k);
+        Palette p = Palette();
+        p.A = a.Set.Rgb;
+        p.B = b.Set.Rgb;
+        p.Wave = M::Smooth(0.16, 0.84, k);
+        p.Mix = Arr<Arr<int>>(a.Set.Lab.Length);
+        for (int n = 0; n < p.Mix.Length; n++) p.Mix[n] = Inks::ToRgb(Inks::Mix(a.Set.Lab[n], b.Set.Lab[n], t));
+        p.Tone = Inks::Mix(a.Set.Tone, b.Set.Tone, t);
+        return p;
+    }
+
+    // ---- words ----
+    static std::string HourLabel(double h, bool clock24)
+    {
+        int n = ((M::Round(h) % 24) + 24) % 24;
+        if (clock24) return Two(n) + ":00";
+        if (n == 0) return "Midnight";
+        if (n == 12) return "Noon";
+        return n < 12 ? std::to_string(n) + " am" : std::to_string(n - 12) + " pm";
+    }
+    static std::string TimeLabel(double v, bool clock24)
+    {
+        int m = M::Round(v * 60), h = (m / 60) % 24;
+        std::string mm = Two(m % 60);
+        if (clock24) return Two(h) + ":" + mm;
+        return std::to_string(h % 12 == 0 ? 12 : h % 12) + ":" + mm + (h < 12 ? " am" : " pm");
+    }
+    std::string ConditionLabel(double hour, bool clock24)
+    {
+        int h = M::Clamp(M::Round(hour), 0, Last);
+        Sky c = Hours[h].Condition;
+        double i = Hours[h].Intensity >= 0 ? Hours[h].Intensity : 0.75;
+        switch (c)
+        {
+            case Sky::Storm: return "Thunderstorm";
+            case Sky::Rain: return i < 0.45 ? "Light rain" : i > 0.85 ? "Heavy rain" : "Rain";
+            case Sky::Snow: return i < 0.45 ? "Light snow" : i > 0.85 ? "Heavy snow" : "Snow";
+            case Sky::Fog: return h > 3 && h < 10 ? "Morning mist" : i < 0.5 ? "Mist" : "Fog";
+            case Sky::Cloudy: return "Cloudy";
+            case Sky::Wind: return "Windy";
+        }
+        if (h <= sets && h > sets - 1.6) return "Sunset " + TimeLabel(sets, clock24);
+        if (c == Sky::PartlyCloudy) return "Partly cloudy";
+        if (Light::NightAt(Solar(h)) > 0.55) return "Clear night";
+        return !bright && (h < Sunrise || h > Sunset) ? "Clear" : "Sunny";
+    }
+    /// <summary>A WMO weather code as a condition and how strong it is.</summary>
+    static HourEntry FromCode(double temp, int code)
+    {
+        Sky c = Sky::Clear;
+        double i = 1;
+        if (code >= 95) { c = Sky::Storm; i = code == 95 ? 0.8 : 1; }
+        else if (code >= 85) { c = Sky::Snow; i = code == 85 ? 0.5 : 1; }
+        else if (code >= 80) { c = Sky::Rain; i = code == 80 ? 0.5 : code == 81 ? 0.75 : 1; }
+        else if (code >= 71) { c = Sky::Snow; i = code == 73 ? 0.7 : code == 75 ? 1 : 0.4; }
+        else if (code >= 61) { c = Sky::Rain; i = code == 65 || code == 67 ? 1 : code == 63 ? 0.7 : 0.4; }
+        else if (code >= 51) { c = Sky::Rain; i = code == 55 || code == 57 ? 0.4 : code == 53 ? 0.3 : 0.2; }
+        else if (code >= 45) c = Sky::Fog;
+        else if (code == 3) c = Sky::Cloudy;
+        else if (code == 2) c = Sky::PartlyCloudy;
+        return HourEntry(temp, c, i);
+    }
+};
+
+struct Scene
+{
+    /// <summary>Cells per unit.</summary>
+    static constexpr int K = 2;
+    static constexpr int UNITS = 138, SHORE = 71;
+    /// <summary>Cells across the card, down the landscape, and down the whole card.</summary>
+    static constexpr int CW = UNITS * K, SH = 108 * K, CH = 142 * K;
+    static constexpr int WATER = SHORE * K;
+    static constexpr int HOUSE_X = 89, HOUSE_Y = SHORE - 15;
+
+    static constexpr byte SKY = 0, FAR = 1, MID = 2, NEAR = 3, TREE = 4, WALL = 6, SIDE = 7, ROOF = 8, GLASS = 9, WOOD = 10, LAKE = 12;
+
+    static double Unit(int cell) { return (cell + 0.5) / K - 0.5; }
+
+    // ---- the land, which never changes ----
+    inline static const Arr<double> FarLine = { -10, 60, 8, 59, 20, 58, 28, 52.5, 35, 44, 41, 37.5, 47, 31, 54, 37, 61, 46, 70, 53, 82, 59, 94, 59, 106, 52, 119, 45, 130, 50, 150, 57 };
+    inline static const Arr<double> MidLine = { -10, 58, 6, 60.5, 20, 63.5, 36, 65, 52, 67.5, 70, 67.5, 88, 65, 104, 61, 120, 56, 150, 50 };
+    inline static const Arr<double> NearLine = { 40, 90, 72, 72.5, 82, 70.6, 96, 69, 112, 66, 124, 62, 150, 53 };
+    // x, foot, height, width.
+    inline static const Arr<double> Pines = {
+        113, 68, 17, 4, 119, 67, 21, 5, 126, 67, 18, 4.4, 132, 66, 24, 5.6, 137, 67, 19, 5, 84, 70, 12, 3,
+        80, 71, 8, 2.4, 109, 69, 11, 2.8, 122, 69, 12, 3, 129, 70, 11, 3, 116, 70, 9, 2.6, 77.5, 71, 5,
+        1.7, 135, 71, 10, 3 };
+    inline static const Arr<double> SmallPines = {
+        1, 69, 7, 2, 5, 70, 5, 1.6, 8, 70, 3.5, 1.2, 23.5, 70, 4, 1.3, 26, 70, 6, 1.8, 30, 70, 9, 2.4, 35,
+        70, 7, 2, 39, 70, 4, 1.4, 41.5, 70, 3, 1, 58, 70, 4, 1.2, 60.5, 70, 3, 1 };
+
+    Arr<byte> mat = Arr<byte>(CW * SH);
+    Arr<float> bas = Arr<float>(CW * SH);  // tone before light
+    Arr<float> turn = Arr<float>(CW * SH); // how much the face turns to the right
+    Arr<byte> bank = Arr<byte>(CW * SH);
+    Arr<float> milky = Arr<float>(CW * WATER); // the milky band, before the night
+
+    void Put(int x, int y, byte m, double b, double n)
+    {
+        if (x < 0 || y < 0 || x >= CW || y >= SH) return;
+        int i = y * CW + x;
+        mat[i] = m;
+        bas[i] = (float)b;
+        turn[i] = (float)n;
+    }
+    /// <summary>The far treeline: a row of tiny spires, each its own height.</summary>
+    static double Spires(double x, double pitch, double lo, double hi, int seed)
+    {
+        double best = 0;
+        int n0 = M::Floor(x / pitch);
+        for (int n = n0 - 1; n <= n0 + 1; n++)
+        {
+            double c = (n + 0.5 + (M::Hash(n, seed) - 0.5) * 0.7) * pitch;
+            double ht = M::Lerp(lo, hi, Math::Pow(M::Hash(n, seed + 7), 1.6));
+            best = Math::Max(best, ht * (1 - Math::Abs(x - c) / (pitch * 0.85)));
+        }
+        return best;
+    }
+
+    void BuildLand()
+    {
+        for (int x = 0; x < CW; x++)
+        {
+            double ux = Unit(x);
+            double far = M::Ridge(FarLine, ux) + (M::Noise(ux / 3.2, 7) - 0.5) * 3 + (M::Noise(ux / 1.1, 19) - 0.5) * 1.3;
+            double mid = M::Ridge(MidLine, ux) - Spires(ux, 1.7, 0.6, 3.4, 91);
+            double near = M::Ridge(NearLine, ux) + (M::Noise(ux / 4, 33) - 0.5) * 1.4 - Spires(ux, 1.3, 0.1, 1.3, 41);
+            double slope = (M::Ridge(MidLine, ux + 3) - M::Ridge(MidLine, ux - 3)) / 6;
+            for (int y = 0; y < SH; y++)
+            {
+                double uy = Unit(y);
+                if (y >= WATER) { Put(x, y, LAKE, 1, 0); continue; }
+                if (uy >= far)
+                {
+                    double d = uy - far;
+                    int p = Math::Abs(ux - 119) < Math::Abs(ux - 47) ? 119 : 47;
+                    double zig = (M::Noise(uy / 4.5, p) - 0.5) * 13 + (M::Noise(ux / 7, uy / 9 + p) - 0.5) * 16 + (M::Noise(uy / 1.4, p + 3) - 0.5) * 2.6;
+                    double side = M::Clamp((ux - p + zig - d * 0.15) / 1.8, -1, 1);
+                    double gully = (M::Fbm(ux / 5 + uy / 7, uy / 11) - 0.5) * 0.8;
+                    // Fine rock ribs running down the slope, leaning away from the summit.
+                    double lean = ux < p ? 0.55 : -0.55;
+                    double rib = (M::Noise((ux + uy * lean) / 1.25, uy / 6 + p) - 0.5) * 0.75;
+                    double cap = 7.5 + (M::Noise(ux / 2.1, 51) - 0.5) * 9 + (M::Noise((ux + uy * lean) / 0.9, 12) - 0.5) * 5 + side * 1.5;
+                    bool snow = p == 47 && d < cap;
+                    Put(x, y, FAR, snow ? 2.45 + rib * 0.35 : 1.5 + d * 0.014 + gully * 0.4 + rib * 0.45,
+                        side * (snow ? 1.15 : 0.75) + gully * 0.9 + rib * 0.6);
+                }
+                if (uy >= mid)
+                {
+                    double d = uy - mid;
+                    double tex = (M::Noise(ux / 1.1, uy * 1.1) - 0.5) * 0.7 + (M::Noise(ux * 1.7, uy * 1.4) - 0.5) * 0.4 + (d < 1.6 ? -0.25 : 0);
+                    double face = slope * 1.6 + (M::Fbm(ux / 5, uy / 3) - 0.5) * 1.7;
+                    Put(x, y, MID, 1.1 + M::Clamp(d * 0.03, 0, 0.35) + tex * 0.7, M::Clamp(face, -1, 1));
+                }
+                if (uy >= near)
+                {
+                    double d = uy - near;
+                    double tex = (M::Noise(ux / 1.6, uy / 0.9) - 0.5) * 0.9 + (M::Noise(ux * 1.6, uy * 1.6) - 0.5) * 0.4;
+                    double face = 0.25 + (M::Fbm(ux / 6, uy / 3 + 9) - 0.5) * 1.7;
+                    Put(x, y, NEAR, 1.15 - d * 0.035 + tex * 0.6, M::Clamp(face, -1, 1));
+                }
+                // The shore line: a dark lip.
+                if (y >= WATER - 1 && mat[y * CW + x] != SKY) Put(x, y, mat[y * CW + x], 0.15, 0);
+            }
+        }
+        if (plants) plants(*this);
+        else { Plant(Pines, 0); Plant(SmallPines, 0.1); }
+        for (int j = 0; j < 28; j++)
+            for (int i = 0; i < 43; i++)
+            {
+                byte m; double b;
+                if (Cottage(i, j, m, b)) Put(HOUSE_X * K + i, HOUSE_Y * K + j, m, b, 0);
+            }
+        // The jetty.
+        for (int x = 74 * K; x < 90 * K; x++)
+        {
+            Put(x, WATER, WOOD, x % 4 == 0 ? 0.5 : 1.6, 0);
+            Put(x, WATER + 1, WOOD, 0.3, 0);
+        }
+        for (double u : Arr<double>{ 74.5, 78, 81.5, 85, 88.5 })
+            for (int j = 2; j < 6; j++) Put(M::Round(u * K), WATER + j, WOOD, 0, 0);
+    }
+
+    void Plant(Arr<double> list, double dark)
+    {
+        for (int i = 0; i < list.Length; i += 4) Pine(list[i], list[i + 1], list[i + 2], list[i + 3], dark);
+    }
+    /// <summary>Boughs droop in tiers, ragged at the tips, brighter along each tier's upper edge.</summary>
+    void Pine(double ux, double foot, double uh, double uw, double dark)
+    {
+        int px = M::Round(ux * K), by = M::Round(foot * K), h = M::Round(uh * K);
+        double w = uw * K;
+        Rng r = Rng(px * 131 + h * 17);
+        int T = h > 26 ? 6 : 4;
+        for (int j = 0; j < h; j++)
+        {
+            double t = j / (double)(h - 1), tier = (j % T) / (double)T;
+            double reach = Math::Max(0, (t * 0.8 + tier * 0.27 - 0.03) * w);
+            int l = M::Round(reach * (0.82 + r.Next() * 0.28));
+            int q = M::Round(reach * (0.82 + r.Next() * 0.28));
+            for (int k = -l; k <= q; k++)
+            {
+                double e = k < 0 ? k / (double)Math::Max(1, l) : k / (double)Math::Max(1, q);
+                double droop = Mod(tier * T - Math::Abs(e) * 1.6 + T, T);
+                double b = 0.2 - dark + (droop < 1.2 ? 0.34 : 0) + (r.Next() - 0.5) * 0.34;
+                Put(px + k, by - h + j, TREE, b, e);
+            }
+        }
+        for (int j = 0; j < 3; j++) for (int k = 0; k < 2; k++) Put(px + k, by + j - 1, TREE, 0, 0);
+    }
+
+    static bool Is(byte& m, double& b, byte mm, double bb) { m = mm; b = bb; return true; }
+    /// <summary>One cell of the cottage, on its plot of 43 by 28.</summary>
+    static bool Cottage(int i, int j, byte& m, double& t)
+    {
+        m = 0; t = 0;
+        double a = (i + 0.5) / 2, b = (j + 0.5) / 2;
+        if (i >= 29 && i < 33 && j >= 19 && j < 26) return Is(m, t, WOOD, i == 32 && j == 22 ? 2.4 : 0.5);
+        // Windows with glazing bars, and a round one up in the gable.
+        if (M::Hypot(i - 9.5, j - 12) < 1.6) return Is(m, t, GLASS, 0.4);
+        for (int n = 0; n < 3; n++)
+        {
+            int wx = n == 0 ? 7 : n == 1 ? 22 : 35;
+            if (i >= wx && i < wx + 5 && j >= 18 && j < 23)
+                return i == wx + 2 || j == 20 ? Is(m, t, SIDE, 1.6) : Is(m, t, GLASS, 0.4);
+        }
+        if (b >= 13) return a > 0.4 && a < 20.8 && Is(m, t, ROOF, 0.1);
+        if (b >= 8)
+        {
+            if (a > 1 && a < 9) return Is(m, t, WALL, j % 3 == 1 ? 2.5 : 2.85);
+            if (a >= 9 && a < 20) return Is(m, t, SIDE, j == 16 ? 1.3 : j % 3 == 1 ? 1.85 : 2.25);
+            return false;
+        }
+        double gable = (b - 1.6) * 0.8 - Math::Abs(a - 5);
+        if (gable > 0) return gable < 1 ? Is(m, t, ROOF, 0.12) : Is(m, t, WALL, 2.75);
+        if (b >= 2 && a >= 5 + (b - 1.6) * 0.8 && a < 18.2 + (b - 2) * 0.55)
+        {
+            if (b > 7.4) return Is(m, t, ROOF, 0.1);
+            if (b < 2.6) return Is(m, t, ROOF, 1.3);
+            if (j % 3 == 0) return Is(m, t, ROOF, 0.3);
+            if ((i + ((j / 3) % 2) * 3) % 6 == 0) return Is(m, t, ROOF, 0.35);
+            return Is(m, t, ROOF, 0.82 + (M::Hash(i >> 1, j) - 0.5) * 0.4);
+        }
+        if (b < 1 && a > 14.5 && a < 18) return Is(m, t, ROOF, 0.35);
+        if (b < 4 && a > 15 && a < 17.5) return Is(m, t, SIDE, (a < 16.2 ? 2 : 1.2) - (j % 3 == 2 ? 0.35 : 0));
+        return false;
+    }
+
+    /// <summary>The bank in front and its reeds, over the water in solid ink.</summary>
+    static double BankTop(double u)
+    {
+        return 105.2 - M::Smooth(40, -8, u) * 9 - M::Smooth(100, 150, u) * 4 + (M::Noise(u / 5, 3) - 0.5) * 2.4 + (M::Noise(u / 1.2, 5) - 0.5) * 0.9;
+    }
+    void SetBank(int x, int y) { if (x >= 0 && x < CW && y >= 0 && y < SH) bank[y * CW + x] = 1; }
+    void Reed(double u, double uh, double lean, double thick, int& tx, int& ty)
+    {
+        int y0 = M::Round(BankTop(u) * K), h = M::Round(uh * K);
+        for (int j = -1; j < h; j++)
+        {
+            double f = Math::Max(0, j) / (double)h;
+            int xx = M::Round((u + lean * (f * f)) * K);
+            SetBank(xx, y0 - j);
+            if (j < h * thick) SetBank(xx + 1, y0 - j);
+        }
+        tx = M::Round((u + lean) * K);
+        ty = y0 - h;
+    }
+    void BuildBank()
+    {
+        for (int x = 0; x < CW; x++)
+            for (int y = Math::Max(0, M::Round(BankTop(Unit(x)) * K)); y < SH; y++) bank[y * CW + x] = 1;
+        Rng r = Rng(8);
+        int tx, ty;
+        for (int n = 0; n < 64; n++) { double a = r.Next() * 46, b = 2.5 + r.Next() * 7.5, c = (r.Next() - 0.5) * 6; Reed(a, b, c, 0.45, tx, ty); }
+        for (int n = 0; n < 26; n++) { double a = 44 + r.Next() * 54, b = 0.8 + r.Next() * 2, c = (r.Next() - 0.5) * 2; Reed(a, b, c, 0, tx, ty); }
+        for (int n = 0; n < 42; n++) { double a = 97 + r.Next() * 41, b = 1.5 + r.Next() * 5.5, c = (r.Next() - 0.5) * 5; Reed(a, b, c, 0.4, tx, ty); }
+        // Bulrushes: x, height, lean.
+        Arr<double> rushes = { 9, 18, 2, 14, 23, 3, 20, 16, -2, 27, 12, 2, 5, 14, -1.5, 128, 13, -2, 133, 10, 2 };
+        for (int i = 0; i < rushes.Length; i += 3)
+        {
+            Reed(rushes[i], rushes[i + 1], rushes[i + 2], 0.6, tx, ty);
+            for (int j = 0; j < 10; j++)
+                for (int k = -1; k < 2; k++) if (k == 0 || (j > 0 && j < 9)) SetBank(tx + k, ty + j);
+            for (int j = 1; j < 4; j++) SetBank(tx, ty - j);
+        }
+    }
+
+    // ---- the things that move ----
+    struct Cloud { double X, Y, Drift, S; int Seed; Arr<double> Puffs; };
+    static Arr<Cloud> MakeClouds()
+    {
+        Arr<double> c = { 6, 45, 5.5, 1.15, 3, 62, 42, 1.6, 0.8, 5, 100, 51, 3.2, 0.9, 9, 130, 49, 5, 1, 12, -34, 43, 4.6, 1, 21, -74, 47, 4, 0.9, 27 };
+        Arr<Cloud> o = Arr<Cloud>(c.Length / 5);
+        for (int k = 0; k < o.Length; k++)
+        {
+            Cloud q = Cloud();
+            q.X = c[k * 5]; q.Y = c[k * 5 + 1]; q.Drift = c[k * 5 + 2]; q.S = c[k * 5 + 3]; q.Seed = (int)c[k * 5 + 4];
+            Rng r = Rng(q.Seed);
+            const int n = 7;
+            Arr<double> p = Arr<double>((n + 12) * 3);
+            double top = 0.3 + r.Next() * 0.4;
+            for (int i = 0; i < n; i++)
+            {
+                double u = i / (double)(n - 1), hump = Math::Max(0, 1 - Math::Abs(u - top) * 2.1);
+                p[i * 3] = (u - 0.5) * 36 * q.S + (r.Next() - 0.5) * 3;
+                p[i * 3 + 1] = -(hump * 5.5 + r.Next() * 1.5) * q.S;
+                p[i * 3 + 2] = (2.4 + hump * 3.6 + r.Next() * 2) * q.S;
+            }
+            // Small billows riding on the big ones.
+            for (int i = n; i < n + 12; i++)
+            {
+                int b = M::Floor(r.Next() * n) * 3;
+                double an = -Math::PI * (0.1 + r.Next() * 0.8);
+                p[i * 3] = p[b] + Math::Cos(an) * p[b + 2] * 0.8;
+                p[i * 3 + 1] = p[b + 1] + Math::Sin(an) * p[b + 2] * 0.8;
+                p[i * 3 + 2] = p[b + 2] * (0.28 + r.Next() * 0.2);
+            }
+            q.Puffs = p;
+            o[k] = q;
+        }
+        return o;
+    }
+    inline static const Arr<int> Birds = { 70, 34, 63, 31, 59, 36, 52, 33, 47, 38 };
+    inline static const Arr<int> WingsUp = { -4, -3, -3, -2, -2, -1, -1, -1, 0, 0, 1, -1, 2, -1, 3, -2, 4, -3, 0, 1 };
+    inline static const Arr<int> WingsDown = { -4, 2, -3, 1, -2, 0, -1, 0, 0, 0, 1, 0, 2, 0, 3, 1, 4, 2, 0, 1 };
+
+    // A drawn bolt: cells as x, y, width.
+    static Arr<int> MakeBolt()
+    {
+        List<int> o = List<int>();
+        BoltLine(o, Arr<double>{ 67, 12, 60, 21, 58, 25, 65, 25.5, 58, 34, 54, 39, 61, 39.5, 54, 50, 49, 57 }, 7, 1);
+        BoltLine(o, Arr<double>{ 57, 40, 66, 51, 64, 51.5, 68, 57 }, 3, 1);
+        BoltLine(o, Arr<double>{ 60, 22, 50, 30, 51, 31, 43, 37 }, 2, 1);
+        return o.ToArray();
+    }
+    static void BoltLine(List<int> o, Arr<double> p, double w0, double w1)
+    {
+        int n = p.Length / 2 - 1;
+        for (int k = 0; k < n; k++)
+        {
+            double x0 = p[k * 2] * K, y0 = p[k * 2 + 1] * K, x1 = p[k * 2 + 2] * K, y1 = p[k * 2 + 3] * K;
+            int steps = (int)Math::Ceiling(Math::Max(Math::Abs(y1 - y0), Math::Abs(x1 - x0)));
+            for (int j = 0; j <= steps; j++)
+            {
+                double f = j / (double)steps;
+                o.Add(M::Round(M::Lerp(x0, x1, f)));
+                o.Add(M::Round(M::Lerp(y0, y1, f)));
+                o.Add(Math::Max(1, M::Round(M::Lerp(w0, w1, (k + f) / n))));
+            }
+        }
+    }
+    inline static const Arr<std::string> Boat = {
+        "LL......................RR",
+        "LLh....ss......ss.....hhRR",
+        ".hhhhhhhhhhhhhhhhhhhhhhhh.",
+        "..mmmmmmmmmmmmmmmmmmmmmm..",
+        "...hhhhhhhhhhhhhhhhhhhh...",
+        "....kkkkkkkkkkkkkkkkkk....",
+    };
+    static constexpr int SMOKE = 12;
+
+    struct Star { int X, Y; double M, Ph; };
+    struct Drop { double X, Y, V; bool Near; };
+    struct Ring { double X, Y, Ph, Per; };
+    struct Flake { double X, Y, V, Sway, Size; };
+
+    /// <summary>Degrees the moon is past the sun: 180 is full, as in the original. South of the equator it is lit from the other side.</summary>
+    double Moon = 180;
+    bool South;
+    /// <summary>The middle of the gap between the words, in units, which the moon's path leans towards. 0 for the original's path.</summary>
+    double MoonX;
+    /// <summary>How far down the words on the left reach, in units. The moon rises to the right of them.</summary>
+    double WordsEnd = 22;
+    bool MoonLit(double x, double y)
+    {
+        if (Moon == 180) return true;
+        double edge = Math::Cos(Moon * Math::PI / 180) * Math::Sqrt(Math::Max(0, 1 - y * y));
+        if (South) x = -x;
+        return Moon < 180 ? x > edge : x < -edge;
+    }
+    /// <summary>How bright its light is: a thin crescent leaves the lake nearly dark.</summary>
+    double MoonShine() { return Moon == 180 ? 1 : 0.25 + 0.75 * (1 - Math::Cos(Moon * Math::PI / 180)) / 2; }
+
+    /// Seconds after which everything starts over: LOOP, or 0 for never.
+    double Loop = 0;
+    static constexpr double LOOP = 4.8;
+    Arr<Flake> looped;
+    /// Snow in columns of evenly spaced flakes, so that each one ends where the one below it began.
+    Arr<Flake>& Looped()
+    {
+        if (looped.Length > 0) return looped;
+        looped = Arr<Flake>(flakes.Length);
+        for (int d = 0, g = 0; d < looped.Length; g++)
+        {
+            int m = 2 + g % 2;
+            for (int j = 0; j < m && d < looped.Length; j++)
+            {
+                Flake& f = looped[d++];
+                f.X = flakes[g].X; f.Y = flakes[g].Y + j * SH / (double)m; f.V = SH / LOOP / m; f.Sway = flakes[g].Sway; f.Size = flakes[d - 1].Size;
+            }
+        }
+        return looped;
+    }
+    /// What a scene of its own adds, see Extra.hpp. Called before the lake mirrors the sky, and after all else.
+    std::function<void()> OnSky, OnAll;
+    /// Leaves out the birds.
+    bool Birdless = false;
+
+    Arr<Cloud> clouds = MakeClouds();
+    Arr<int> boltCells = MakeBolt();
+    Arr<Star> stars = Arr<Star>(190);
+    Arr<Drop> drops = Arr<Drop>(400);
+    Arr<Ring> rings = Arr<Ring>(32);
+    Arr<Flake> flakes = Arr<Flake>(420);
+    // Sines along x that the lake uses in every row.
+    Arr<double> s33 = Arr<double>(CW), c33 = Arr<double>(CW), s17 = Arr<double>(CW), c17 = Arr<double>(CW), s05 = Arr<double>(CW), c05 = Arr<double>(CW);
+
+    Arr<float> tone = Arr<float>(CW * SH), still = Arr<float>(CW * SH), moved = Arr<float>(CW * SH);
+    static constexpr int MIST0 = 52 * K;
+    Arr<float> mistLie = Arr<float>(CW * (WATER - MIST0));
+    /// <summary>An ink, 0 darkest to 3 lightest, for every cell of the card.</summary>
+    Arr<byte> Idx = Arr<byte>(CW * CH);
+
+    const Day* keptDay = nullptr;
+    double keptH = 0, keptFlash = 0, keptT = 0;
+
+    typedef std::function<void(Scene&)> Maker;
+    Maker plants;
+    /// Lowers the sun and the moon where the top of the sky is cut off, in units at their highest.
+    double Sink = 0;
+    /// Without a cottage there is no smoke and no boat.
+    bool Lonely = false;
+    /// Leaves the night to other lights.
+    bool Moonless = false;
+    std::function<void()> OnInk;
+    /// The gap between the words and the numbers, and how far down each goes, in units: up there the sun and the moon keep to it.
+    double GapLeft = 0, GapRight = 0, WordsFoot = 0, NumbersFoot = 0;
+    Body Lower(Body b) const
+    {
+        b.Y += Sink * Math::Max(0, (62 - b.Y) / 43);
+        if (GapRight <= GapLeft) return b;
+        double mid = (GapLeft + GapRight) / 2, left = Math::Min(GapLeft + 9, mid), right = Math::Max(GapRight - 9, mid);
+        if (b.X < left) b.X = M::Lerp(b.X, left, 1 - M::Smooth(WordsFoot, WordsFoot + 8, b.Y - 9));
+        if (b.X > right) b.X = M::Lerp(b.X, right, 1 - M::Smooth(NumbersFoot, NumbersFoot + 8, b.Y - 9));
+        return b;
+    }
+
+    Scene(Maker land = nullptr, Maker trees = nullptr, Maker shore = nullptr)
+    {
+        plants = trees;
+        if (land) land(*this); else BuildLand();
+        if (shore) shore(*this); else BuildBank();
+        for (int y = 0; y < WATER; y++)
+            for (int x = 0; x < CW; x++)
+            {
+                if (mat[y * CW + x] != SKY) continue;
+                double ux = Unit(x), uy = Unit(y), q = (ux * 0.62 + uy * 1.1 - 78) / 13;
+                milky[y * CW + x] = (float)(Math::Exp(-(q * q)) * (M::Fbm(ux / 7, uy / 5) - 0.28) * 1.15);
+            }
+        Rng r = Rng(77);
+        for (int i = 0; i < stars.Length; i++)
+        {
+            stars[i].X = M::Floor(r.Next() * CW);
+            stars[i].Y = M::Floor(r.Next() * 52 * K);
+            stars[i].M = r.Next();
+            stars[i].Ph = r.Next();
+        }
+        for (int i = 0; i < drops.Length; i++)
+        {
+            drops[i].X = (Mod(i * 0.61803, 1)) * (CW + 40 * K);
+            drops[i].Y = r.Next() * SH;
+            drops[i].V = (74 + r.Next() * 24) * K;
+            drops[i].Near = r.Next() > 0.55;
+        }
+        for (int i = 0; i < rings.Length; i++)
+        {
+            rings[i].X = 4 + (Mod(i * 0.61803, 1)) * (UNITS - 8);
+            rings[i].Y = SHORE + 3 + ((i + r.Next()) / 32) * 31;
+            rings[i].Ph = r.Next();
+            rings[i].Per = 0.6 + r.Next() * 0.3;
+        }
+        for (int i = 0; i < flakes.Length; i++)
+        {
+            flakes[i].X = (Mod(i * 0.61803, 1)) * CW;
+            flakes[i].Y = r.Next() * SH;
+            flakes[i].V = (7 + r.Next() * 9) * K;
+            flakes[i].Sway = r.Next() * 6.28;
+            flakes[i].Size = r.Next();
+        }
+        for (int x = 0; x < CW; x++)
+        {
+            double ux = Unit(x);
+            s33[x] = Math::Sin(ux * 0.33); c33[x] = Math::Cos(ux * 0.33);
+            s17[x] = Math::Sin(ux * 0.17); c17[x] = Math::Cos(ux * 0.17);
+            s05[x] = Math::Sin(ux * 0.05); c05[x] = Math::Cos(ux * 0.05);
+        }
+    }
+
+    static Body Snap(Body b)
+    {
+        b.X = M::Round(b.X * K) / (double)K;
+        b.Y = M::Round(b.Y * K) / (double)K;
+        return b;
+    }
+
+    /// <summary>
+    /// Fills Idx for every cell of the landscape and clears the strip under it. `t` and `rainT` are
+    /// seconds, stepped 12 and 24 times a second. `numbersLeft` is where the big numbers start.
+    /// </summary>
+    void Render(Day& day, const Palette& P, double h, double t, double rainT, double flash, bool bolt, int numbersLeft)
+    {
+        double H = day.Solar(h);
+        double top = P.Tone[0], horizon = P.Tone[1], mistTone = P.Tone[9], glitter = P.Tone[10];
+        Levels lv = day.LevelsAt(h);
+        double sto = lv.Storm, rain = lv.Rain, snow = lv.Snow, wind = lv.Wind, fog = lv.Fog;
+        Body sun = Snap(Lower(Light::SunAt(H))), moon = Lower(Light::MoonAt(H));
+        if (Moonless) moon.Up = false;
+        // The higher it stands, the more it leans, to pass between the words and the numbers.
+        if (MoonX > 0)
+        {
+            moon.X += (MoonX - 51) / 2 * Math::Max(0, (64 - moon.Y) / 40);
+            moon.X = Math::Max(moon.X, 47 - 2.5 * Math::Max(0, moon.Y - WordsEnd - 8));
+        }
+        moon = Snap(moon);
+        double night = Light::NightAt(H);
+        // A little mist lies on the lake through every night.
+        double mist = Math::Max(fog, 0.15 * (H > 8.4 ? M::Smooth(8.4, 24, H) : 1 - M::Smooth(4.6, 6.4, H)));
+        // Fog that stays into the day swallows more than the shore.
+        double murk = fog * M::Smooth(8.4, 9.6, H) * (1 - M::Smooth(18.4, 20, H));
+        double lamp = Light::LampAt(H, Math::Max(rain, Math::Max(snow, murk)));
+        double daylight = 1 - night;
+        double lit = daylight * (1 - sto * 0.85) * (1 - murk * 0.7);
+        double skyOn = (1 - sto) * (1 - murk * 0.8);
+        double settled = day.Settled(h);
+        const double moonR = 7.45;
+
+        // Rain falls between two steps of everything else: then only the rain is new.
+        bool same = keptDay == &day && keptH == h && keptFlash == flash;
+        if (same && keptT == t) Copy(moved, tone, tone.Length);
+        else
+        {
+            // The sky and the land only change with the hour. While the card rests, they are kept.
+            if (same) Copy(still, tone, tone.Length);
+            else
+            {
+                DrawStill(P, h, H, lv, sun, moon, night, mist, murk, lamp, lit, skyOn, settled, flash);
+                Copy(tone, still, tone.Length);
+            }
+
+            double starry = night * M::Clamp(1 - sto * 1.3, 0, 1) * (1 - fog * 0.6);
+            if (starry > 0.02) DrawStars(starry, t, moon, moonR);
+
+            // A few birds, early and late.
+            double early = M::Smooth(5.8, 6.8, H) * (1 - M::Smooth(8.4, 9.6, H));
+            double late = M::Smooth(17.4, 18.4, H) * (1 - M::Smooth(20, 20.6, H));
+            if (!Birdless && lit * (1 - snow) * (early + late) > 0.4)
+                for (int b = 0; b < Birds.Length / (Loop > 0 ? 1 : 2); b++)
+                {
+                    int n = b % (Birds.Length / 2); // in a loop there are two flocks, a loop's flight apart
+                    int px = M::Floor((Mod(Birds[n * 2] + (b == n ? 0 : 78) + t * 16.25, 156) - 9) * K);
+                    int py = M::Round((Birds[n * 2 + 1] + Math::Sin(t * 2.618 + n) * 1.2) * K);
+                    Arr<int> wings = M::Floor(t * (Loop > 0 ? 28 / LOOP : 6) + n * 1.7) % 4 < 2 ? WingsUp : WingsDown;
+                    for (int q = 0; q < wings.Length; q += 2)
+                    {
+                        int x = px + wings[q], y = py + wings[q + 1];
+                        if (x >= 0 && x < CW && mat[y * CW + x] == SKY) tone[y * CW + x] = 0;
+                    }
+                }
+
+            // Chimney smoke, while the lamps are on. Wind lays it flat.
+            double smoke = M::Clamp(lamp * (1 - rain * 0.6) + mist * 0.5, 0, 1);
+            if (smoke > 0.05 && !Lonely)
+                for (int n = 0; n < SMOKE; n++)
+                {
+                    double a = Mod(n / (double)SMOKE + t / 2.4, 1);
+                    double px = (HOUSE_X + 16.2 + Math::Sin(a * 5 + n) * (0.6 + a * 1.5) + a * (7 + wind * 14)) * K;
+                    double py = (HOUSE_Y - 0.6 - a * 17 * (1 - wind * 0.55)) * K;
+                    double rad = (0.5 + a * 2.5) * K;
+                    int x0 = Math::Max(0, M::Floor(px - rad));
+                    double x1 = Math::Min(CW - 1, px + rad);
+                    for (int y = Math::Max(0, M::Floor(py - rad)); y <= py + rad; y++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            if ((x - px) * (x - px) + (y - py) * (y - py) > rad * rad) continue;
+                            int i = y * CW + x;
+                            if (mat[i] < WALL) tone[i] = (float)(tone[i] + (1 - a) * 0.6 * smoke);
+                        }
+                }
+
+            if (OnSky) OnSky();
+
+            // Mist lies on the far shore.
+            if (mist > 0.02)
+                for (int i = MIST0 * CW, m = 0; i < WATER * CW; i++, m++)
+                    if (mat[i] <= TREE) tone[i] = (float)M::Lerp(tone[i], mistTone, mistLie[m]);
+
+            bool bySun = sun.Up && daylight > 0.3;
+            DrawLake(top, horizon, t, wind, rain, night, flash, bySun ? sun.X : moon.X,
+                bySun ? daylight * skyOn * glitter : moon.Up ? night * 0.95 * (1 - sto) * MoonShine() : 0);
+
+            Copy(tone, moved, tone.Length);
+            keptDay = &day; keptH = h; keptFlash = flash; keptT = t;
+        }
+
+        if (rain > 0.02) DrawRings(rain, rainT);
+        if (!Lonely) DrawBoat(t, night, sto, rain, wind);
+        if (OnAll) OnAll();
+
+        // To ink. The ramp is tightened round each ink, so flats stay flat.
+        for (int y = 0; y < SH; y++)
+        {
+            int by = (y & 7) * 8;
+            for (int x = 0, i = y * CW; x < CW; x++, i++)
+            {
+                float scr = M::Bayer[by + (x & 7)];
+                if (bank[i] != 0)
+                {
+                    // Snow settles on the bank and on the tips of the reeds.
+                    bool open = settled > 0 && y > 0 && bank[i - CW] == 0;
+                    Idx[i] = open && settled * 0.9 > scr ? (byte)(night > 0.5 ? 2 : 3) : (byte)0;
+                    continue;
+                }
+                double v = tone[i];
+                if (v <= 0) { Idx[i] = 0; continue; }
+                if (v >= 3) { Idx[i] = 3; continue; }
+                int f = (int)v;
+                double fr = (v - f - 0.06) / 0.88;
+                Idx[i] = (byte)(fr > scr ? f + 1 : f);
+            }
+        }
+
+        if (OnInk) OnInk();
+        // Nothing falls over the type: the place name on the left, the big numbers on the right.
+        if (rain > 0.02)
+        {
+            int n = M::Round(drops.Length * rain);
+            for (int d = 0; d < n && d < drops.Length; d++)
+            {
+                Drop p = drops[d];
+                int y = M::Floor(Mod(p.Y + rainT * (Loop > 0 ? SH / LOOP * (p.Near ? 4 : 3) : p.V), SH));
+                for (int j = 0; j < (p.Near ? 11 : 6); j++)
+                {
+                    int yy = y - j, xx = M::Round(p.X - 14 * K - yy * 0.34);
+                    if (yy < (xx > numbersLeft ? 41 : 25) * K || yy >= SH - 1 || xx < 0 || xx >= CW) continue;
+                    int i = yy * CW + xx;
+                    if (bank[i] == 0) Idx[i] = (byte)Math::Min(3, Idx[i] + (p.Near ? 2 : 1));
+                }
+            }
+        }
+        if (snow > 0.02)
+        {
+            int n = M::Round(flakes.Length * snow);
+            for (int d = 0; d < n && d < flakes.Length; d++)
+            {
+                Flake p = Loop > 0 ? Looped()[d] : flakes[d];
+                int y = M::Floor(Mod(p.Y + t * p.V, SH));
+                int x = M::Round(Mod(p.X + Math::Sin((Loop > 0 ? y * 0.05 : t * 1.3) + p.Sway) * 5 + CW, CW));
+                if (y < (x > numbersLeft ? 41 : 25) * K) continue;
+                // The near ones are small crosses, the far ones a single cell.
+                int size = p.Size > 0.86 ? 3 : p.Size > 0.5 ? 2 : 1;
+                for (int j = 0; j < size; j++)
+                    for (int k = 0; k < size; k++)
+                    {
+                        if (size == 3 && j != 1 && k != 1) continue;
+                        if (y + j < SH - 1 && x + k < CW) Idx[(y + j) * CW + x + k] = (byte)(size == 1 ? 2 : 3);
+                    }
+            }
+        }
+        if (bolt)
+            for (int q = 0; q < boltCells.Length; q += 3)
+                for (int k = 0; k < boltCells[q + 2]; k++) Idx[boltCells[q + 1] * CW + boltCells[q] + k] = 3;
+        std::fill(Idx.p + SH * CW, Idx.end(), (byte)0);
+    }
+
+    void DrawStill(const Palette& P, double h, double H, Levels lv, Body sun, Body moon, double night, double mist,
+        double murk, double lamp, double lit, double skyOn, double settled, double flash)
+    {
+        double top = P.Tone[0], horizon = P.Tone[1], curve = P.Tone[2], gain = P.Tone[3], lift = P.Tone[4], haze = P.Tone[5];
+        double glow = P.Tone[6], halo = P.Tone[7], cloud = P.Tone[8], mistTone = P.Tone[9];
+        double sto = lv.Storm, rain = lv.Rain;
+        const double moonR = 7.45;
+        double fair = Light::FairAt(H) * (1 - M::Smooth(0.55, 1, sto)) * (1 - murk);
+        double lx = M::Clamp((sun.X - 66) / 40, -1, 1), mlx = M::Clamp((moon.X - 66) / 40, -1, 1);
+        double sunR = 8.2 + (1 - M::Clamp((58 - sun.Y) / 34, 0, 1)) * 2.4;
+        double low = 1 - night * 0.62;
+        double dim = Math::Max(night, M::Smooth(18.3, 19, H));
+        double white = settled * (1 - night * 0.45);
+        double sunFace = M::Smooth(0, 0.6, skyOn), moonFace = M::Smooth(0.15, 0.7, night);
+
+        for (int y = 0; y < WATER; y++)
+        {
+            double uy = Unit(y), v = M::Clamp((uy - 21) / 45, 0, 1);
+            double sky = M::Lerp(top, horizon, Math::Pow(v, curve * 0.82));
+            double hazeFar = haze * (0.45 + 0.55 * M::Smooth(34, 68, uy));
+            double murkY = M::Smooth(18, 46, uy);
+            for (int x = 0; x < CW; x++)
+            {
+                double ux = Unit(x);
+                int i = y * CW + x;
+                byte m = mat[i];
+                double b = bas[i], n = turn[i], o = sky;
+                // Light round the sun, in wide soft rings.
+                if (m <= FAR && sun.Up && skyOn > 0)
+                {
+                    double d = M::Hypot(ux - sun.X, uy - sun.Y);
+                    if (d < sunR) o = M::Lerp(o, 3.2, sunFace);
+                    else
+                    {
+                        double ring = Math::Exp(-(d - sunR) / halo) * glow * skyOn * M::Clamp(2.22 - o, 0, 1);
+                        o += ring * M::Smooth(4, 26, uy + (ux < 48 ? 0 : 14));
+                    }
+                }
+                if (m == SKY)
+                {
+                    if (night > 0.02)
+                    {
+                        // The milky band, then the moon.
+                        o += milky[i] * night * (1 - v * 0.6);
+                        if (moon.Up)
+                        {
+                            double dx = ux - moon.X, dy = uy - moon.Y, d = M::Hypot(dx, dy);
+                            bool dark = d < moonR && !MoonLit(dx / moonR, dy / moonR);
+                            if (dark) o = M::Lerp(o, top + 0.28, moonFace); // a little earthlight
+                            else if (d < moonR)
+                            {
+                                bool sea = M::Hypot(dx + 2.2, dy + 1.8) < 2.3 || M::Hypot(dx + 0.2, dy + 3) < 1.5
+                                    || M::Hypot(dx - 2.6, dy - 1.6) < 1.7 || M::Hypot(dx - 1.6, dy + 3.6) < 1
+                                    || M::Hypot(dx + 1.6, dy - 3.6) < 0.9 || M::Hypot(dx - 4.6, dy + 1.4) < 0.7;
+                                o = M::Lerp(o, sea ? 2.05 + (M::Fbm(dx + 20, dy + 20) - 0.5) * 0.7 : 3.2, moonFace);
+                            }
+                            else o += Math::Exp(-(d - moonR) / 8) * 0.95 * night * MoonShine();
+                        }
+                    }
+                }
+                else if (m == FAR)
+                {
+                    double behind = Math::Min(o, 2.4);
+                    o = (b + n * lx * 0.62 * lit + n * mlx * 0.35 * night) * gain + lift;
+                    if (b > 2.2f) o = M::Lerp(o, 1.5 * gain, sto * 0.8 * (1 - settled));
+                    else o = Math::Min(o, behind - 0.42 - sto * 0.25);
+                    if (white > 0) o += white * (0.75 + n * 0.45);
+                    o = M::Lerp(o, M::Lerp(sky, horizon, 0.4), hazeFar);
+                }
+                else if (m == MID)
+                {
+                    o = (b + n * lx * 0.5 * lit) * gain * low + lift * 0.7;
+                    o = M::Lerp(o, horizon * 0.8, haze * 0.34);
+                    if (white > 0) o += white * (0.55 + n * 0.5);
+                }
+                else if (m == NEAR)
+                {
+                    o = (b + n * lx * 0.45 * lit + lit * 0.12) * gain * low + lift * 0.35;
+                    if (white > 0) o += white * (1.25 + n * 0.35);
+                }
+                else if (m == TREE)
+                {
+                    o = b + n * lx * 0.55 * lit + (lit - 0.6) * 0.12;
+                    // Snow lies along the upper edge of every bough.
+                    if (white > 0) o += white * (b > 0.4 ? 1.9 : b > 0.27 ? 0.5 : 0);
+                }
+                else if (m == WALL) o = M::Lerp(b - Math::Max(0, lx) * 0.6 * lit - sto * 0.35, 1, dim);
+                else if (m == SIDE) o = M::Lerp(b + Math::Max(0, lx) * 0.5 * lit - sto * 0.35, 0.8, dim);
+                else if (m == GLASS) o = M::Lerp(0.3, 3.2, lamp);
+                else
+                {
+                    o = b * M::Lerp(1, 0.6, night);
+                    if (white > 0 && m == ROOF && b > 0.25) o = M::Lerp(o, b < 0.36 ? 2.25 : 2.75, white);
+                }
+                // Fog takes the far things first. The top stays dark enough to read the type on.
+                if (murk > 0)
+                {
+                    double deep = m == SKY ? 0.62 : m == FAR ? 0.86 : m == MID ? 0.66 : 0.3;
+                    double drifts = 0.72 + 0.5 * M::Fbm((ux + h * 5) / 16, uy / 5);
+                    o = M::Lerp(o, mistTone, M::Clamp(murk * deep * drifts * murkY, 0, 0.92));
+                }
+                if (flash > 0) o += flash * (m == SKY ? 0.9 : 0.35 + Math::Max(0, -n) * 0.9);
+                tone[i] = (float)o;
+            }
+        }
+
+        // Fair weather clouds, sliding with the hour.
+        if (fair > 0.01)
+            for (const Cloud& c : clouds)
+            {
+                double ox = c.X + (h - 13) * c.Drift;
+                int x0 = Math::Max(0, M::Floor((ox - 25 * c.S) * K));
+                int x1 = Math::Min(CW - 1, (int)Math::Ceiling((ox + 25 * c.S) * K));
+                int y0 = Math::Max(0, M::Floor((c.Y - 18 * c.S) * K));
+                int y1 = Math::Min(WATER - 1, M::Round(c.Y * K));
+                double topLit = M::Lerp(cloud, cloud - 0.9, sto);
+                Arr<double> pf = c.Puffs;
+                for (int y = y0; y <= y1; y++)
+                {
+                    double ly = Unit(y) - c.Y;
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int i = y * CW + x;
+                        if (mat[i] != SKY) continue;
+                        double px = Unit(x) - ox, best = 0, shade = 0;
+                        for (int p = 0; p < pf.Length; p += 3)
+                        {
+                            double dx = (px - pf[p]) / pf[p + 2], dy = (ly - pf[p + 1]) / pf[p + 2];
+                            double q = 1 - dx * dx - dy * dy;
+                            if (q > best) { best = q; shade = -dy * 0.62 + dx * lx * 0.55; }
+                        }
+                        if (best <= 0) continue;
+                        // A cloud comes and goes through the screen, edge first.
+                        if (fair * (0.35 + Math::Min(1, best * 2.2)) < M::Screen(x + 5, y + 3)) continue;
+                        double under = M::Smooth(-5 * c.S, 0.5, ly) * M::Lerp(0.95, 0.35, sto);
+                        double wisp = (M::Fbm(px / 2.6 + c.Seed, ly / 1.5) - 0.5) * 0.7;
+                        tone[i] = (float)(M::Clamp(topLit + shade * 0.75 + wisp - under, 0, 3.1) + flash * 0.6);
+                    }
+                }
+            }
+
+        // The storm bank comes down from the top.
+        if (sto > 0.01)
+        {
+            double mix = M::Smooth(0, 0.3, sto);
+            for (int k = 0; k < 3; k++)
+            {
+                double bot0 = M::Lerp(-18 - k * 4, k == 0 ? 45 : k == 1 ? 32 : 18, sto);
+                double dark = k == 0 ? 1 : k == 1 ? 0.62 : 0.22, w = k == 0 ? 7.2 : k == 1 ? 10.5 : 14;
+                double drift = h * (3 + k * 3);
+                for (int x = 0; x < CW; x++)
+                {
+                    double ux = Unit(x), q = (ux + drift) / w + k * 1.7;
+                    double belly = Math::Sqrt(Math::Abs(Math::Sin(q + Math::Sin(q * 0.37) * 1.2))) * (3 + k * 1.2);
+                    double rag = (M::Noise((ux + drift) / 20, 2 + k) - 0.5) * 12 + (M::Noise((ux + drift) / 1.8, 8 + k) - 0.5) * 1.6;
+                    double bottom = bot0 + belly + rag, yEnd = Math::Min(WATER, bottom * K);
+                    for (int y = 0; y < yEnd; y++)
+                    {
+                        int i = y * CW + x;
+                        if (mat[i] != SKY) continue;
+                        double uy = Unit(y), roll = M::Fbm((ux + drift) / 10, uy / 4 + k * 5);
+                        double o = dark + (roll - 0.45) * 0.75 + M::Smooth(9, 0, bottom - uy) * 0.62;
+                        o += flash * (0.5 + roll * 0.9);
+                        tone[i] = (float)M::Lerp(tone[i], o, mix);
+                    }
+                }
+            }
+            // Rain shafts lean across the far slopes.
+            if (rain > 0.02)
+                for (int y = 42 * K; y < WATER; y++)
+                    for (int x = 0; x < CW; x++)
+                    {
+                        int i = y * CW + x;
+                        if (mat[i] != SKY) continue;
+                        double q = Math::Sin((Unit(x) + Unit(y) * 0.5 + h * 9) / 8.5);
+                        if (q > 0.1) tone[i] = (float)(tone[i] + Math::Min(1.95 - tone[i], (q - 0.1) * 0.6) * rain);
+                    }
+        }
+
+        // How the mist lies only changes with the hour, so it is worked here and laid on later.
+        if (mist > 0.02)
+            for (int y = MIST0; y < WATER; y++)
+            {
+                double uy = Unit(y), s = (uy - 67) / 3.2, shore = Math::Exp(-(s * s)) * 0.85;
+                for (int x = 0; x < CW; x++)
+                {
+                    if (mat[y * CW + x] > TREE) continue;
+                    double ux = Unit(x), a = (uy - 60 - Math::Sin(ux / 17) * 1.5) / 2;
+                    double above = Math::Exp(-(a * a)) * 0.5;
+                    double n = 0.55 + 0.6 * M::Fbm((ux + h * 5) / 12, uy / 2.5);
+                    mistLie[(y - MIST0) * CW + x] = (float)M::Clamp((shore + above * M::Smooth(90, 40, ux)) * n * mist, 0, 0.9);
+                }
+            }
+    }
+
+    void DrawStars(double starry, double t, Body moon, double moonR)
+    {
+        for (int k = 0; k < stars.Length; k++)
+        {
+            Star s = stars[k];
+            double ux = Unit(s.X), uy = Unit(s.Y);
+            // None under the type, and none in the moon's own light.
+            if (uy < 25 && ux < 46) continue;
+            int i = s.Y * CW + s.X;
+            if (mat[i] != SKY || s.M > starry * 1.15 - 0.1) continue;
+            if (moon.Up && M::Hypot(ux - moon.X, uy - moon.Y) < moonR + 3) continue;
+            double twinkle = Mod(s.Ph + t / 2.4, 1);
+            tone[i] = s.M < 0.22 ? 3.2f : twinkle < 0.16 ? 1.4f : s.M < 0.6 ? 2.9f : 2.1f;
+            if (s.M >= 0.1) continue;
+            int arm = s.M < 0.04 ? 2 : 1;
+            for (int a = 1; a <= arm; a++)
+                for (int q = 0; q < 4; q++)
+                {
+                    int x = s.X + (q == 0 ? a : q == 1 ? -a : 0), y = s.Y + (q == 2 ? a : q == 3 ? -a : 0);
+                    if (x < 0 || x >= CW || y < 0) continue;
+                    int j = y * CW + x;
+                    if (mat[j] != SKY) continue;
+                    tone[j] = Math::Max(tone[j], a < arm ? 3 : 2);
+                }
+        }
+    }
+
+    void DrawLake(double top, double horizon, double t, double wind, double rain, double night, double flash, double lightX, double lightK)
+    {
+        double woodDim = M::Lerp(1, 0.6, night);
+        double t5 = t * 5.235, t2 = t * 2.618;
+        for (int y = WATER; y < SH; y++)
+        {
+            int n = y - WATER; // rows of cells
+            double d = n / (double)K, u = n / (double)(SH - WATER);
+            double amp = (0.4 + d * 0.085) * (1 + wind * 0.9);
+            int row = n + (M::Floor(t * 2.5 + 1e-6) % (Loop > 0 ? 12 : 24));
+            double wob = Math::Sin(d * 1.15 + t5) * 0.6 + Math::Sin(d * 0.47 - t2 + 1) * 0.9 + Math::Sin(n * 1.9 + t5) * 0.45;
+            // The reflection is squeezed, so the whole sky fits.
+            int sy = M::Clamp(WATER - 1 - M::Round(n * 1.55), 0, WATER - 1) * CW;
+            double a1 = d * 0.9 + t2, sa1 = Math::Sin(a1), ca1 = Math::Cos(a1);
+            double a2 = -d * 0.6 - t5, sa2 = Math::Sin(a2), ca2 = Math::Cos(a2);
+            double a3 = d * 2.1 + t2, sa3 = Math::Sin(a3), ca3 = Math::Cos(a3);
+            double deepTone = M::Lerp(horizon, top, u), deepMix = 0.16 + u * 0.14;
+            double gx = 5 + u * 4, gx0 = row * 3.7, gy = n * (0.8 - u * 0.35), gyf = Math::Floor(gy), gv = gy - gyf;
+            gv = gv * gv * (3 - 2 * gv);
+            long long yi = (long long)gyf, xiKept = INT64_MIN;
+            double h00 = 0, h10 = 0, h01 = 0, h11 = 0;
+            for (int x = 0, i = y * CW; x < CW; x++, i++)
+            {
+                if (mat[i] != LAKE) { tone[i] = (float)(bas[i] * woodDim); continue; }
+                double ux = Unit(x);
+                double chop = (s33[x] * ca1 + c33[x] * sa1) * 0.5 + (s17[x] * ca2 + c17[x] * sa2) * 0.5;
+                int sx = M::Clamp(M::Round(x + (wob + chop * 0.9) * amp * K), 0, CW - 1);
+                double o = tone[sy + sx];
+                // Calm reflections near the shore, broken towards us.
+                o = M::Lerp(o, deepTone, deepMix) - 0.22 - u * 0.2;
+                // Glints: hair thin near the shore, longer and thicker towards us.
+                double nx = ux / gx + gx0, nxf = Math::Floor(nx), nu = nx - nxf;
+                long long xi = (long long)nxf;
+                if (xi != xiKept)
+                {
+                    xiKept = xi;
+                    h00 = M::Hash(xi, yi); h10 = M::Hash(xi + 1, yi);
+                    h01 = M::Hash(xi, yi + 1); h11 = M::Hash(xi + 1, yi + 1);
+                }
+                nu = nu * nu * (3 - 2 * nu);
+                double glint = M::Lerp(M::Lerp(h00, h10, nu), M::Lerp(h01, h11, nu), gv) + (s05[x] * ca3 + c05[x] * sa3) * 0.12;
+                if (glint > 0.76 - wind * 0.1) o += 0.42 * (1 - rain * 0.7);
+                else if (glint < 0.2) o -= 0.27 * (1 - rain * 0.7);
+                // The light's broken path.
+                if (lightK > 0.02)
+                {
+                    double dx = Math::Abs(ux - lightX + wob * 1.2) / (2.2 + d * 0.4);
+                    if (dx < 1.5)
+                    {
+                        double band = Math::Sin(n * (1.9 - u * 0.5) - t5 + Math::Sin(ux * 0.8 + d) * 1.2);
+                        double kk = (1.35 - dx) * lightK;
+                        if ((band * 0.5 + 0.5) * kk > 0.36) o = Math::Max(o, 2.1 + kk * 1.1);
+                    }
+                }
+                tone[i] = (float)(o + flash * 0.5);
+            }
+        }
+    }
+
+    void DrawRings(double rain, double rainT)
+    {
+        int n = Math::Min(rings.Length, M::Round(rings.Length * rain));
+        for (int r = 0; r < n; r++)
+        {
+            Ring p = rings[r];
+            double cyc = rainT / (Loop > 0 ? 0.6 : p.Per) + p.Ph, a = Mod(cyc, 1);
+            double cx = Mod(p.X + (Loop > 0 ? Mod(Math::Floor(cyc), 8) : Math::Floor(cyc)) * 37, UNITS), near = (p.Y - SHORE) / 34;
+            double rx = (0.8 + a * (2.2 + near * 6)) * K, ry = rx * (0.26 + near * 0.1);
+            int steps = (int)Math::Ceiling(rx * 5);
+            for (int q = 0; q < steps; q++)
+            {
+                double an = (q / (double)steps) * Math::PI * 2;
+                int x = M::Round(cx * K + Math::Cos(an) * rx), y = M::Round(p.Y * K + Math::Sin(an) * ry);
+                if (x < 0 || x >= CW || y < WATER + 2 || y >= SH) continue;
+                int i = y * CW + x;
+                if (mat[i] == LAKE) tone[i] = (float)Math::Max(tone[i], 3.2 - a * 1.5);
+            }
+            if (a < 0.2)
+            {
+                int x = M::Round(M::Clamp(cx * K, 1, CW - 2)), y = M::Round(p.Y * K) - (a < 0.1 ? 4 : 2);
+                tone[y * CW + x] = 3;
+                tone[(y + 1) * CW + x] = 3;
+                tone[(y + 1) * CW + x + (a < 0.1 ? 1 : -1)] = 2.6f;
+            }
+        }
+    }
+
+    /// <summary>The rowing boat, tugging at its mooring.</summary>
+    void DrawBoat(double t, double night, double sto, double rain, double wind)
+    {
+        int by = WATER + 8 * K + (Math::Max(rain, wind) > 0.4 && Math::Sin(t * 5.235) > 0 ? 1 : 0), bx = 51 * K;
+        double wood = M::Lerp(2.9, 1.5, Math::Max(night, sto * 0.6)), ends = M::Lerp(2.6, 1.3, night);
+        for (int j = 0; j < Boat.Length; j++)
+            for (int k = 0; k < (int)Boat[j].size(); k++)
+            {
+                double part;
+                switch (Boat[j][k])
+                {
+                    case 'h': part = wood; break;
+                    case 'm': part = wood * 0.55; break;
+                    case 's': part = wood * 0.75; break;
+                    case 'k': part = 0.2; break;
+                    case 'L': case 'R': part = ends; break;
+                    default: continue;
+                }
+                tone[(by + j) * CW + bx + k] = (float)part;
+            }
+        for (int j = 0; j < 3; j++)
+            for (int k = 4 + j; k < 22 - j; k++)
+            {
+                int sway = M::Round(Math::Sin(t * 5.235 + k * 0.5 + j) * 1.2);
+                int i = (by + 6 + j) * CW + bx + k + sway;
+                if (j < 2 || k % 3 != 0) tone[i] = (float)Math::Min(tone[i], 0.5 + j * 0.3);
+            }
+    }
+};
+
+}

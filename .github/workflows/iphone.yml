@@ -1,4 +1,4 @@
-name: iPhone test
+name: iPhone
 on:
   push:
     branches: [iphone-test]
@@ -7,50 +7,80 @@ permissions:
   contents: read
 
 jobs:
-  iphone:
+  same-picture:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: The C++ is what the script makes, and draws what Windows draws
+        shell: bash
+        run: |
+          python mobile/ios/tools/port.py && git diff --exit-code -- mobile/ios/Core
+          mkdir -p mobile/ios/build
+          MSYS_NO_PATHCONV=1 /c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe -nologo -optimize+ -nowarn:649 '-out:mobile\ios\build\Reference.exe' 'src\Scene.cs' 'src\Overlay.cs' 'mobile\ios\tools\Reference.cs'
+          mobile/ios/build/Reference.exe mobile/ios/build/reference.bin
+          g++ -std=c++17 -O2 -ffp-contract=off -static mobile/ios/tools/compare.cpp -o mobile/ios/build/compare.exe
+          mobile/ios/build/compare.exe mobile/ios/build/reference.bin
+
+  phone:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 30
     defaults:
       run:
+        shell: bash -eo pipefail {0}
         working-directory: mobile/ios
     env:
       # Newer ones make widgets whose timers stand still. See mobile/ios/README.md.
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
-      - name: Make the project
-        run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
+      - run: command -v xcodegen || brew install xcodegen; xcodegen generate
       - name: Build for a phone
         run: |
-          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/phone CODE_SIGNING_ALLOWED=NO build | tail -40
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/phone CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E 'error:|warning: unre' build.log | sort -u | head -60; tail -5 build.log; exit 1; }
+          grep -E 'warning:' build.log | sort -u | head -20 || true
           mkdir -p build/Payload
           cp -R build/phone/Build/Products/Release-iphoneos/PixelWeather.app build/Payload/
-          test -d build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex
-          test -f build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex/PixelBlinds.ttf
-          test -f build/Payload/PixelWeather.app/PlugIns/PixelWidget.appex/frame39.png
-          cd build && zip -qry PixelWeather.ipa Payload
-        shell: bash -eo pipefail {0}
+          a=build/Payload/PixelWeather.app; w=$a/PlugIns/PixelWidget.appex
+          for f in PixelBlinds PixelNumbers HedvigLettersSans-Regular; do test -f $a/$f.ttf; test -f $w/$f.ttf; done
+          (cd build && zip -qry PixelWeather-plain.ipa Payload)
+          # What the app asks of a phone travels in its signature, for the program that signs it anew.
+          codesign -f -s - --entitlements App/App.entitlements $w
+          codesign -f -s - --entitlements App/App.entitlements $a
+          (cd build && zip -qry PixelWeather.ipa Payload)
       - uses: actions/upload-artifact@v7
         with:
-          name: PixelWeather-iPhone-test
-          path: mobile/ios/build/PixelWeather.ipa
+          name: PixelWeather-iPhone
+          path: mobile/ios/build/PixelWeather*.ipa
           if-no-files-found: error
-      - name: Run it in a simulator and take pictures
+
+  look:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
         shell: bash -eo pipefail {0}
+        working-directory: mobile/ios
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - run: command -v xcodegen || brew install xcodegen; xcodegen generate
+      - name: Use it on a simulated phone
         run: |
-          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build | tail -5
           id=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[4-6]' | grep -oE '[0-9A-F-]{36}')
-          xcrun simctl boot "$id"
+          xcrun simctl boot "$id" & 
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim CODE_SIGN_IDENTITY=- build-for-testing > build.log 2>&1 || { grep -E 'error:' build.log | sort -u | head -60; tail -5 build.log; exit 1; }
           xcrun simctl bootstatus "$id"
-          xcrun simctl install "$id" build/sim/Build/Products/Release-iphonesimulator/PixelWeather.app
-          xcrun simctl launch "$id" app.pixelweather.ios
-          sleep 8
           mkdir -p build/shots
-          for i in 01 02 03 04 05 06 07 08 09 10 11 12; do xcrun simctl io "$id" screenshot "build/shots/$i.png"; done
-          xcrun simctl io "$id" recordVideo --codec h264 build/shots/loop.mp4 & film=$!
-          sleep 12; kill -INT $film; wait $film || true
+          xcrun simctl spawn "$id" log stream --level debug --predicate 'process == "PixelWidget"' > build/shots/widget.log 2>&1 & words=$!
+          xcrun simctl io "$id" recordVideo --codec h264 build/shots/film.mp4 & film=$!
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim -resultBundlePath build/look.xcresult test-without-building > build/shots/test.log 2>&1 && ok=0 || ok=$?
+          kill -INT $film; wait $film || true; kill $words || true
+          xcrun xcresulttool export attachments --path build/look.xcresult --output-path build/shots/pictures || true
+          grep -E 'Test Case|error:|PixelWidget:' build/shots/test.log | head -40 || true
+          grep -h 'PixelWidget:' build/shots/widget.log | head -20 || true
+          exit $ok
       - uses: actions/upload-artifact@v7
         if: always()
         with:

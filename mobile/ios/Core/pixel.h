@@ -1,0 +1,44 @@
+// The picture, for Swift.
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { PIXEL_WIDTH = 276, PIXEL_TALL = 284, PIXEL_LAND = 216, PIXEL_LAKE = 142 };
+/// Seconds after which every picture starts over.
+#define PIXEL_LOOP 4.8
+
+typedef struct {
+    /// The day: 25 hours from its midnight, weather as WMO codes; the sun as hours, NAN when unknown.
+    double temps[25]; int32_t codes[25]; int32_t hours;
+    double sunrise, sunset; int32_t fahrenheit;
+    /// 0 the weather, then blossoms, lanterns, northern lights, beach, fireflies.
+    int32_t look;
+    /// 0 the scene's own inks, then rose, lavender, mint, honey.
+    int32_t tint;
+    double hour, seconds;
+    double moon; int32_t south;
+    /// How many rows it has: PIXEL_TALL with the hours under it, else fewer, without.
+    int32_t rows;
+    /// Where the words on the left end, the numbers on the right begin, and how far down each goes, in cells.
+    int32_t wordsRight, wordsFoot, numbersLeft, numbersFoot;
+    /// No forecast yet: the bars lie flat.
+    int32_t waiting;
+} PixelAsk;
+
+typedef struct { uint8_t inks[8][3]; uint8_t words[4][3]; } PixelInks;
+
+/// Fills `cells` (PIXEL_WIDTH x rows) with numbers of `inks`. Safe from any thread, one picture at a time.
+void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks);
+/// The cell above whose middle an hour stands, and the hour at a cell.
+double pixel_cell(double hour);
+double pixel_hour(double cell);
+/// How far the moon is past the sun, in degrees, at a time in seconds since 1970.
+double pixel_moon(double seconds);
+/// What the sky does at that hour, as few words as will do. Gives its length.
+int32_t pixel_words(const PixelAsk* ask, int32_t clock24, char* into, int32_t room);
+
+#ifdef __cplusplus
+}
+#endif
