@@ -125,4 +125,5 @@ RULES = '@D = [%s];\nlookup OFF { sub colon by colon.off; %s } OFF;\nfeature cal
     DIGITS, ' '.join('sub %s by digit.off;' % d for d in DIGITS.split()))
 marks = dict(names)
 marks.update({ord('\u00b0'): 'degree', ord('-'): 'minus', 0x2212: 'minus'})
-build('PixelNumbers', list(shapes), marks, {n: outline(c) if c else TTGlyphPen(None).glyph() for n, c in shapes.items()}, wide, TALL * CELL, RULES)
+# The first one stands for characters that a font lacks.
+build('PixelNumbers', sorted(shapes, key=lambda n: n != '.notdef'), marks, {n: outline(c) if c else TTGlyphPen(None).glyph() for n, c in shapes.items()}, wide, TALL * CELL, RULES)
