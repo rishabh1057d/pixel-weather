@@ -10,8 +10,8 @@ enum { PIXEL_WIDTH = 276, PIXEL_TALL = 284, PIXEL_LAND = 216, PIXEL_LAKE = 142, 
 #define PIXEL_LOOP 4.8
 
 enum { PIXEL_COUPLE = 1, PIXEL_PUPPY = 2, PIXEL_HOUSE = 4, PIXEL_STARS = 8, PIXEL_EXTRAS = 15 };
-/// Hearts in the sky; balloons, and fireworks when it is dark; the same over the other shore.
-enum { PIXEL_HEARTS = 1, PIXEL_PARTY = 2, PIXEL_PARTY_THERE = 3 };
+/// Pink all day, and lanterns that rise in the evening; balloons, and fireworks when it is dark; the same over the other shore.
+enum { PIXEL_LANTERNS = 1, PIXEL_PARTY = 2, PIXEL_PARTY_THERE = 3 };
 
 typedef struct {
     /// The day: 25 hours from its midnight, weather as WMO codes; the sun as hours, NAN when unknown.
@@ -35,7 +35,7 @@ typedef struct {
     int32_t extras;
     /// From when until when the windows of the house on the other shore are lit, in hours of the same day.
     double awayFrom, awayTo;
-    /// 0, or what this day brings: PIXEL_HEARTS and the others.
+    /// 0, or what this day brings: PIXEL_LANTERNS and the others.
     int32_t special;
 } PixelAsk;
 

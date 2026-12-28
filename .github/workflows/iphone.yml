@@ -84,7 +84,7 @@ jobs:
       - name: Use it on a simulated phone
         run: |
           # A made-up person, for whom today is a special day in the app. The widget has an ordinary one, to see its shooting stars.
-          show=${{ matrix.part == 'App' && 'hearts' || 'nothing' }}
+          show=${{ matrix.part == 'App' && 'lanterns' || 'nothing' }}
           echo "{\"days\":[{\"on\":\"$(date +%m-%d)\",\"show\":\"$show\"}],\"stars\":[[0,0.3,1],[0.25,0.8,0.8],[0.5,0.4,0.9],[0.75,1,0.8],[1,0.2,1]],\"lines\":[[0,1],[1,2],[2,3],[3,4]]}" > Shared/Personal.json; cat Shared/Personal.json
           id=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[4-6]' | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$id" & 

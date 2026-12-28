@@ -35,7 +35,7 @@ struct Own
         if (at == SKY) {
             if (Has(PIXEL_STARS)) Stars();
             if (Has(PIXEL_HOUSE) && !hills) House(at, beach ? 14 : 20, beach ? 138 : WATER - 1);
-            if (a.special == PIXEL_HEARTS) Hearts();
+            if (a.special == PIXEL_LANTERNS && x.look != Look::Lanterns) x.Rising();
             if (a.special >= PIXEL_PARTY && x.night > 0.3) Fireworks();
         }
         if (at == LAND && Has(PIXEL_HOUSE) && hills) House(at, HillHouse(), HillFoot());
@@ -295,30 +295,6 @@ struct Own
 
     // ---- special days ----
     bool Over(int X, int Y) const { return X >= 0 && X < CW && Y >= x.top && Y < WATER && !x.Written(X, Y); }
-    static bool InHeart(double u, double v)
-    {
-        // From -1 to 1, the point at the bottom.
-        v = 0.12 - v * 1.12; u *= 1.14;
-        double q = u * u + v * v - 0.75;
-        return q * q * q - u * u * v * v * v < 0;
-    }
-    void Hearts()
-    {
-        static const int L[] = { 24, 101, 5, 62, 82, 4, 116, 62, 5, 107, 100, 4, 146, 108, 5, 196, 104, 4, 236, 106, 5, 82, 112, 3, 172, 116, 3, 44, 118, 3, 262, 100, 3 };
-        for (int i = 0; i < (int)(sizeof L / sizeof *L); i += 3) {
-            int r = L[i + 2], cx = L[i] + M::Round(std::sin(x.t * Extra::TURN + i) * 1.6), cy = L[i + 1];
-            cy += M::Round(x.shift(cy / 2.0) * 2 + std::sin(x.t * Extra::TURN + i * 1.7) * 2);
-            if (!Over(cx - r - 2, cy - r - 2) || !Over(cx + r + 2, cy - r - 2) || cy + r + 2 >= WATER) continue;
-            if (dark) { r++; x.Glow(cx, cy, r * 2.9, 0.8); }
-            auto in = [&](int k, int j) { return InHeart(k / (r + 0.3), j / (r + 0.3)); };
-            for (int j = -r - 1; j <= r + 1; j++) for (int k = -r - 1; k <= r + 1; k++) {
-                float& t = s.tone[(cy + j) * CW + cx + k];
-                // By night they are lit from within, by day a line runs round them.
-                if (in(k, j)) t = dark ? 3.2f : r > 3 && (k == -r / 2 || k == -r / 2 + 1) && (j == -r / 2 || j == -r / 2 + 1) ? 3.2f : 2;
-                else if (in(k - 1, j) || in(k + 1, j) || in(k, j - 1) || in(k, j + 1)) t = dark ? 1 : 0;
-            }
-        }
-    }
     void Fireworks()
     {
         // Where, how wide, and when in the loop. The third kind of day has them over the other shore.

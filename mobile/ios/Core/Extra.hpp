@@ -21,8 +21,8 @@ struct Extra
     double t = 0; int wordsRight = 98, wordsFoot = 70, numbersLeft = 134, numbersFoot = 93, top = 0, up = 0;
     /// The hour of a day from 6 to 20, its weather, how dark it is, how its inks are used, and the snow that lies.
     double H = 12, night = 0, settled = 0; Levels sky; Arr<double> tones;
-    /// What Own.hpp adds, before the lake mirrors the sky, over the land, and in ink. `quiet` keeps the lanterns down.
-    std::function<void()> onSky, onLand, onInk; bool quiet = false;
+    /// What Own.hpp adds, before the lake mirrors the sky, over the land, and in ink.
+    std::function<void()> onSky, onLand, onInk;
 
     explicit Extra(Look l) : look(l)
     {
@@ -35,7 +35,7 @@ struct Extra
         scene->Lonely = l == Look::Beach || l == Look::Hills;
         if (l == Look::Beach) scene->Dip = 0.5;
         if (l == Look::Aurora) scene->White = 0.75;
-        scene->OnSky = [this] { if (look == Look::Lanterns) Lanterns(); if (look == Look::Aurora) Curtains(); if (onSky) onSky(); };
+        scene->OnSky = [this] { if (look == Look::Lanterns) { Rising(); Garland(); } if (look == Look::Aurora) Curtains(); if (onSky) onSky(); };
         scene->OnAll = [this] { if (look == Look::Beach) Surf(); if (look == Look::Hills) Valley(); if (onLand) onLand(); };
         scene->OnInk = [this] {
             if (look == Look::Beach) Dry();
@@ -142,14 +142,14 @@ struct Extra
     }
 
     // ---- lanterns ----
-    void Lanterns()
+    void Rising()
     {
         // They rise from the lake as it gets dark, and are gone by the morning.
         double much = Evening() * (1 - 0.8 * std::max(sky.Rain, sky.Snow)), rise = M::Smooth(0.05, 1, night);
         // x, y, size. The large ones are near; none hangs behind the words.
         static const double L[] = { 13, 49, 4, 31, 44, 3, 60, 40, 3, 71, 57, 5, 86, 52, 3, 45, 58, 3, 101, 54, 2, 117, 53, 4, 131, 58, 3, 3, 60, 2, 58, 50, 2, 127, 50, 2 };
         const int n = (int)(sizeof L / sizeof *L);
-        if (much > 0.08 && !quiet)
+        if (much > 0.08)
             for (int i = 0; i < n; i += 3)
             {
                 double x = L[i] + std::sin(t * TURN + i) * 0.8, y = L[i + 1] + std::sin(t * TURN + i * 1.7) * (0.6 + L[i + 2] * 0.18);
@@ -159,7 +159,10 @@ struct Extra
                 if (own < 0.04 || much < i / (double)n * 0.5) continue;
                 Lantern(M::Round(x * K), M::Round(M::Lerp(WATER / (double)K - 2, y, own) * K), (int)L[i + 2], (0.9 + 0.1 * std::sin(t * TURN * 3 + i * 2.3)) * std::min(1.0, much * 1.5));
             }
-        // A string of small ones on two poles over the jetty, which are paper by day.
+    }
+    /// A string of small ones on two poles over the jetty, which are paper by day.
+    void Garland()
+    {
         double lit = Light::LampAt(H, std::max(sky.Rain, sky.Snow));
         for (int side = 0; side < 2; side++) for (int j = 0; j < 22; j++) Tone(M::Round((side ? 88.5 : 66) * K), WATER - 1 - j, 0.1f);
         for (int x = 66 * K; x <= 88.5 * K; x++) { double f = (x - 66.0 * K) / (22.5 * K); Tone(x, WATER - 22 + M::Round(4 * 5 * f * (1 - f)), 0.2f); }

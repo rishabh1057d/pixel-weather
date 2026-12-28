@@ -20,8 +20,8 @@ static Look LookOf(const PixelAsk& a) { return (Look)M::Clamp((int)a.look, 0, PI
 static Day DayOf(const PixelAsk& a)
 {
     static std::map<Look, Arr<Stop>> inks;
-    // A day of hearts is pink in every scene.
-    Look look = a.special == PIXEL_HEARTS ? Look::Blossoms : LookOf(a);
+    // A day of lanterns is pink in every scene.
+    Look look = a.special == PIXEL_LANTERNS ? Look::Blossoms : LookOf(a);
     Arr<Stop>& own = inks[look];
     if (own.Length == 0) own = Extra::Colours(look);
     int n = M::Clamp((int)a.hours, 2, 25);
@@ -49,7 +49,6 @@ static Extra& SceneOf(const PixelAsk& a, Day& day, const Palette& p, double h)
     x.t = std::fmod(a.seconds, Scene::LOOP);
     x.H = day.Solar(h); x.night = Light::NightAt(x.H); x.sky = day.LevelsAt(h); x.settled = std::max(s.White, day.Settled(h)); x.tones = p.Tone;
     x.wordsRight = a.wordsRight; x.wordsFoot = a.wordsFoot; x.numbersLeft = a.numbersLeft; x.numbersFoot = a.numbersFoot;
-    x.quiet = a.special == PIXEL_HEARTS;
     return x;
 }
 
