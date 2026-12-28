@@ -8,6 +8,8 @@ struct CardPlan {
     var hello = "", name = "", number = "", line = "", more = ""
     /// Counted from here, a timer reads as the clock. Nil when the number does not run.
     var clock: Date?
+    /// What stands before the timer in the first hour of a 24 hour day, which a timer writes without its hour.
+    var lead = ""
     var ink = Color.white, dark = Color.black
     /// How large the number is, and whether the card is a low one, which has room for less.
     var scale: CGFloat = 1, low = false, bare = false
@@ -51,7 +53,10 @@ struct CardPlan {
         if w.big == .time {
             let hour = look.map { Int($0.rounded()) % 24 } ?? own.hour!, minute = look == nil ? own.minute! : 0
             number = "\(w.clock24 ? hour : hour % 12 == 0 ? 12 : hour % 12):" + String(format: "%02d", minute)
-            if look == nil { clock = Self.start(date, hour: hour, clock24: w.clock24) }
+            if look == nil {
+                clock = Self.start(date, hour: hour, clock24: w.clock24)
+                if w.clock24 && hour == 0 { lead = minute < 10 ? "0:0" : "0:" }
+            }
             line = day == nil ? "" : "\(warm)\u{00b0}  " + sky
         } else {
             number = day == nil ? "" : "\(warm)\u{00b0}"
@@ -83,9 +88,8 @@ struct CardPlan {
         if clock24 { return String(format: "%02d:00", n) }
         return n == 0 ? "Midnight" : n == 12 ? "Noon" : n < 12 ? "\(n) am" : "\(n - 12) pm"
     }
-    /// A timer that began then reads as the time of day. It leaves out hours below one, so midnight's own in 24 hours stays still.
-    static func start(_ date: Date, hour: Int, clock24: Bool) -> Date? {
-        if clock24 && hour == 0 { return nil }
+    /// A timer that began then reads as the time of day.
+    static func start(_ date: Date, hour: Int, clock24: Bool) -> Date {
         let midnight = Calendar.current.startOfDay(for: date)
         if clock24 { return midnight }
         return midnight + Double(hour == 0 ? -12 : hour <= 12 ? 0 : 12) * 3600
@@ -168,7 +172,7 @@ struct Words: View {
         let font = Font.custom("PixelNumbers-Regular", fixedSize: 50 * unit)
         Group {
             if let clock = plan.clock {
-                Text(clock, style: .timer).font(font).lineLimit(1).multilineTextAlignment(.trailing)
+                (Text(plan.lead) + Text(clock, style: .timer)).font(font).lineLimit(1).multilineTextAlignment(.trailing)
                     .frame(width: 300 * unit, height: 41 * unit, alignment: .trailing)
                     .offset(x: 59 * unit)
             } else {

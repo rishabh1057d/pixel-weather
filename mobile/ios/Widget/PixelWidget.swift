@@ -148,25 +148,28 @@ struct Moments: AppIntentTimelineProvider {
         } else {
             o = Self.times(from: now).enumerated().map { moment(w, f, $1, tall, rate: $0 < 2 ? 8 : 4) }
         }
-        let next = look.map { $0.until + 20 * 60 } ?? now + (f == nil ? 15 * 60 : 45 * 60)
-        let count = o.reduce(0) { $0 + $1.pictures.count }, took = Int(Date().timeIntervalSince(began) * 1000)
+        let minutes: Double = look != nil ? 20 : f == nil ? 15 : 45
+        let next: Date = now.addingTimeInterval(minutes * 60)
+        var count = 0
+        for m in o { count += m.pictures.count }
+        let took = Int(Date().timeIntervalSince(began) * 1000)
         let note = "PixelWidget: \(o.count) moments, \(count) pictures in \(took) ms, \(Self.memory()) MB"
         Logger().notice("\(note, privacy: .public)")
         return Timeline(entries: o, policy: .after(next))
     }
     /// Now, the times after it, and those at which the running clock has to begin anew.
     static func times(from now: Date) -> [Date] {
-        var o = [now, now + 30 * 60, now + 60 * 60, now + 120 * 60]
-        let midnight = Calendar.current.startOfDay(for: now)
-        for turn in [0, 1, 5, 12, 13, 17, 22, 24, 25] {
-            let at = midnight + Double(turn) * 3600
-            // Half an hour is near enough, except for the clock's own turns.
-            guard at > now, at < now + 120 * 60 else { continue }
-            var nearest = 1
-            for i in 2..<o.count where abs(o[i].timeIntervalSince(at)) < abs(o[nearest].timeIntervalSince(at)) { nearest = i }
-            o[nearest] = at
+        let midnight = Calendar.current.startOfDay(for: now), end = now.addingTimeInterval(7200)
+        // In hours: the clock's own turns, and those of the greeting.
+        let turns: [Double] = [0, 1.0 / 6, 1, 5, 12, 13, 17, 22, 24, 24 + 1.0 / 6, 25]
+        var o: [Date] = turns.map { midnight.addingTimeInterval($0 * 3600) }.filter { $0 > now && $0 < end }
+        // The light has moved a little after half an hour. A turn close by will do for that.
+        for minutes in [30.0, 60.0, 120.0] {
+            let at = now.addingTimeInterval(minutes * 60)
+            let close = o.contains { abs($0.timeIntervalSince(at)) < 900 }
+            if !close { o.append(at) }
         }
-        return Array(Set(o)).sorted()
+        return ([now] + o).sorted()
     }
     /// What this process takes; a widget may have 30 MB.
     static func memory() -> Int {
