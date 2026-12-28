@@ -31,6 +31,8 @@ typedef struct { uint8_t inks[8][3]; uint8_t words[4][3]; } PixelInks;
 
 /// Fills `cells` (PIXEL_WIDTH x rows) with numbers of `inks`; with NULL for `cells`, only the inks are found. Safe from any thread, one picture at a time.
 void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks);
+/// Lets go of the scenes that are kept between pictures, about 1.6 MB each. The next picture makes its own again.
+void pixel_rest(void);
 /// The cell above whose middle an hour stands, and the hour at a cell.
 double pixel_cell(double hour);
 double pixel_hour(double cell);

@@ -117,8 +117,11 @@ struct Moment: TimelineEntry {
 }
 
 struct Moments: AppIntentTimelineProvider {
-    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate: Int) -> Moment {
-        let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall)
+    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate asked: Int, sample: Bool = false) -> Moment {
+        let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall, sample: sample)
+        // A still picture is better than a widget that the phone stops for the memory it takes.
+        let left = os_proc_available_memory(), rate = left > 0 && left < 5 << 20 ? 0 : asked
+        defer { pixel_rest() }
         let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
         return Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
     }
@@ -126,13 +129,13 @@ struct Moments: AppIntentTimelineProvider {
         var ask = plan.ask
         return Drawing(&ask, seconds: 0).file.map { [$0] } ?? []
     }
-    func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, Date(), context.family == .systemLarge, rate: 0) }
+    func placeholder(in context: Context) -> Moment { moment(Wishes(), nil, Date(), context.family == .systemLarge, rate: 0, sample: true) }
     func snapshot(for settings: CardSettings, in context: Context) async -> Moment {
         let w = settings.wishes
-        return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0)
+        return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0, sample: context.isPreview)
     }
     func timeline(for settings: CardSettings, in context: Context) async -> Timeline<Moment> {
-        let began = Date(), w = settings.wishes, tall = context.family == .systemLarge
+        let began = Date(), before = Self.memory(), w = settings.wishes, tall = context.family == .systemLarge
         if let own = Shelf.wishes { Shelf.noteSeen(own) }
         let look = tall ? Look.current : nil
         var f: Forecast?
@@ -153,7 +156,7 @@ struct Moments: AppIntentTimelineProvider {
         var count = 0
         for m in o { count += m.pictures.count }
         let took = Int(Date().timeIntervalSince(began) * 1000)
-        let note = "PixelWidget: \(o.count) moments, \(count) pictures in \(took) ms, \(Self.memory()) MB"
+        let note = "PixelWidget: \(o.count) moments, \(count) pictures in \(took) ms, \(before) MB before, \(Self.memory()) MB after, \(os_proc_available_memory() >> 20) MB left"
         Logger().notice("\(note, privacy: .public)")
         return Timeline(entries: o, policy: .after(next))
     }

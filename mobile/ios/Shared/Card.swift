@@ -16,9 +16,14 @@ final class CardPlan {
     var scale: CGFloat = 1, low = false, bare = false
 
     /// `look`: an hour of the day to show instead of now.
-    init(_ w: Wishes, forecast: Forecast?, at date: Date, look: Double? = nil, tall: Bool) {
+    /// `sample`: for the list of widgets, a fine day of nowhere in place of a forecast that is not there yet.
+    init(_ w: Wishes, forecast: Forecast?, at date: Date, look: Double? = nil, tall: Bool, sample: Bool = false) {
         let calendar = Calendar.current, own = calendar.dateComponents([.hour, .minute], from: date)
-        let day = forecast?.day(at: date)
+        var day = forecast?.day(at: date)
+        if day == nil && sample {
+            let warm: [Double] = [17, 16, 16, 15, 15, 15, 16, 17, 19, 21, 22, 23, 24, 25, 25, 24, 23, 22, 21, 20, 19, 18, 18, 17, 17]
+            day = Forecast.Day(temps: warm, codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18.5, hour: Double(own.hour!) + Double(own.minute!) / 60, number: 1)
+        }
         let h = look ?? day?.hour ?? Double(own.hour!) + Double(own.minute!) / 60
         let d = day ?? Forecast.Day(temps: Array(repeating: 20, count: 25), codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18, hour: h, number: 0)
         func shown(_ celsius: Double) -> Double { w.fahrenheit ? celsius * 9 / 5 + 32 : celsius }

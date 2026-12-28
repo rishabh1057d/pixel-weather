@@ -117,6 +117,20 @@ final class WidgetLook: Look {
         XCUIDevice.shared.press(.home); rest(2)
         addWidget(large: false)
         rest(6); shot("widget-both")
-        rest(10)
+        // Settings of its own, for when those of the app do not reach it.
+        let small = home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19))
+        small.press(forDuration: 1.6); rest(1)
+        let own = home.buttons["Edit Widget"].firstMatch
+        guard own.waitForExistence(timeout: 5) else { shot("no-edit"); print(home.debugDescription); return XCTFail("no Edit Widget") }
+        own.tap(); rest(2); shot("edit-widget")
+        let scene = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'As in the app'")).firstMatch
+        if scene.waitForExistence(timeout: 4) {
+            scene.tap(); rest(2); shot("edit-scene")
+            let one = home.descendants(matching: .any).matching(NSPredicate(format: "label == 'Lanterns'")).firstMatch
+            if one.waitForExistence(timeout: 4) { one.tap(); rest(1) } else { print(home.debugDescription); XCTFail("no lanterns") }
+        } else { print(home.debugDescription); XCTFail("no scene to set") }
+        shot("edit-done")
+        XCUIDevice.shared.press(.home); rest(6); shot("widget-lanterns")
+        rest(8)
     }
 }

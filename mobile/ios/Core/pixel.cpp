@@ -81,6 +81,12 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
         }
 }
 
+extern "C" void pixel_rest(void)
+{
+    std::lock_guard<std::mutex> hold(one);
+    made.clear();
+}
+
 extern "C" double pixel_cell(double hour) { return Overlay::HourToCell(hour); }
 extern "C" double pixel_hour(double cell) { return M::Clamp(Overlay::CellToHour(cell), 0.0, 23.999); }
 
