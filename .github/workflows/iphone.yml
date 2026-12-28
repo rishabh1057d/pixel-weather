@@ -83,8 +83,8 @@ jobs:
       - run: command -v xcodegen || brew install xcodegen; xcodegen generate
       - name: Use it on a simulated phone
         run: |
-          # A made-up person, for whom today is a special day: hearts in the app, a party on the widget.
-          show=${{ matrix.part == 'App' && 'hearts' || 'party' }}
+          # A made-up person, for whom today is a special day in the app. The widget has an ordinary one, to see its shooting stars.
+          show=${{ matrix.part == 'App' && 'hearts' || 'nothing' }}
           echo "{\"days\":[{\"on\":\"$(date +%m-%d)\",\"show\":\"$show\"}],\"stars\":[[0,0.3,1],[0.25,0.8,0.8],[0.5,0.4,0.9],[0.75,1,0.8],[1,0.2,1]],\"lines\":[[0,1],[1,2],[2,3],[3,4]]}" > Shared/Personal.json; cat Shared/Personal.json
           id=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[4-6]' | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$id" & 
@@ -96,6 +96,8 @@ jobs:
           xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim -resultBundlePath build/look.xcresult -only-testing:Look/${{ matrix.part }}Look test-without-building > build/shots/test.log 2>&1 && ok=0 || ok=$?
           kill -INT $film; wait $film || true; kill $words || true
           xcrun xcresulttool export attachments --path build/look.xcresult --output-path build/shots/pictures || true
+          # A test that fails brings a recording of its own, half a gigabyte.
+          find build/shots/pictures -name '*.mp4' -delete || true
           grep -E 'Test Case|error:|PixelWidget:' build/shots/test.log | head -40 || true
           grep -h 'PixelWidget:' build/shots/widget.log | head -20 || true
           # Why a program stopped, if one did.

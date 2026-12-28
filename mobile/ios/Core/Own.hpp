@@ -281,9 +281,9 @@ struct Own
         Body moon = s.Lower(Light::MoonAt(x.H));
         std::mt19937 r(seed);
         auto u = [&](double from, double to) { return from + (to - from) * (r() / 4294967296.0); };
-        for (int go = 0; go < 400; go++) {
+        for (int go = 0; go < 4000; go++) {
             double X = u(4, CW - 4), Y = u(x.top + 3, WATER - 20), an = u(0.42, 1.0), side = r() % 4 ? -1 : 1, dx = std::cos(an) * side, dy = std::sin(an);
-            int len = M::Round(go < 250 ? u(26, 44) : u(16, 26)), n = 0;
+            int len = M::Round(go < 2500 ? u(26, 44) : u(16, 26)), n = 0;
             bool clear = true;
             for (int i = 0; i < len && clear; i++) clear = Open(M::Round(X + dx * i), M::Round(Y + dy * i), moon);
             if (!clear) continue;

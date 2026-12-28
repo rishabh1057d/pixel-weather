@@ -164,7 +164,9 @@ final class WidgetLook: Look {
         guard own.waitForExistence(timeout: 5) else { shot("no-edit"); print(home.debugDescription); return XCTFail("no Edit Widget") }
         own.tap(); rest(2); shot("edit-widget")
         let scene = home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'As in the app'")).firstMatch
-        if scene.waitForExistence(timeout: 4) {
+        // The phone may take its time to fetch what can be set.
+        if scene.waitForExistence(timeout: 25) {
+            shot("edit-ready")
             scene.tap(); rest(2); shot("edit-scene")
             let one = home.descendants(matching: .any).matching(NSPredicate(format: "label == 'Lanterns'")).firstMatch
             if one.waitForExistence(timeout: 4) { one.tap(); rest(1) } else { print(home.debugDescription); XCTFail("no lanterns") }

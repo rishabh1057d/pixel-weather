@@ -60,13 +60,11 @@ struct CardSettings: WidgetConfigurationIntent {
     @Parameter(title: "Words", default: .app) var words: WordsOption
     @Parameter(title: "Clock", default: .app) var clock: ClockOption
     @Parameter(title: "Temperature in", default: .app) var unit: UnitOption
-    @Parameter(title: "City across the lake") var other: CityEntity?
 
     /// The app's wishes, with what is set here laid over them.
     var wishes: Wishes {
         var w = Shelf.wishes ?? Wishes()
         if let city { w.place = city.place }
-        if let other { w.other = other.place }
         if let s = SceneChoice(rawValue: scene.rawValue) { w.scene = s }
         if words != .app { w.words = words == .show }
         if clock != .app { w.clock24 = clock == .twentyFour }
@@ -127,9 +125,9 @@ struct Moments: AppIntentTimelineProvider {
         defer { pixel_rest(); malloc_zone_pressure_relief(nil, 0) }
         let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
         var o = Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
-        // Four that take turns; the first of them may come at any time from the first second on.
+        // Three that take turns; the first of them may come at any time from the first second on.
         if w.shooting && rate > 0 {
-            o.shots = (0..<4).compactMap { _ in Shot(plan) }
+            o.shots = (0..<3).compactMap { _ in Shot(plan) }
             for i in o.shots.indices { o.shots[i].since = at - Double.random(in: 60...1200) }
         }
         if let from, rate > 0, abs(from.ask.hour - plan.ask.hour) > 0.05 {
@@ -149,6 +147,8 @@ struct Moments: AppIntentTimelineProvider {
         return moment(w, w.place.flatMap { Forecast.kept(for: $0) }, w.other.flatMap { Forecast.kept(for: $0) }, Date(), context.family == .systemLarge, rate: 0, sample: context.isPreview)
     }
     func timeline(for settings: CardSettings, in context: Context) async -> Timeline<Moment> {
+        // What the last time left behind goes first.
+        malloc_zone_pressure_relief(nil, 0)
         let began = Date(), before = Self.memory(), w = settings.wishes, tall = context.family == .systemLarge
         if let own = Shelf.wishes { Shelf.noteSeen(own) }
         let look = tall ? Look.current : nil
