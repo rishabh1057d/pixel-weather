@@ -83,7 +83,13 @@ final class WidgetLook: Look {
         row.tap()
         rest(5); shot("gallery-medium")
         if large {
-            home.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+            // The dots under the preview say which size it is. A swipe is not always taken.
+            let dots = home.pageIndicators.firstMatch
+            for _ in 0..<4 {
+                home.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.55)).press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.55)), withVelocity: .fast, thenHoldForDuration: 0)
+                rest(1.5)
+                if !dots.exists || "\(dots.value ?? "")".contains("2 of") { break }
+            }
             rest(3); shot("gallery-large")
         }
         let adds = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).allElementsBoundByIndex
