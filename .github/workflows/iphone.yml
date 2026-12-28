@@ -93,7 +93,9 @@ jobs:
           grep -E 'Test Case|error:|PixelWidget:' build/shots/test.log | head -40 || true
           grep -h 'PixelWidget:' build/shots/widget.log | head -20 || true
           # Why a program stopped, if one did.
-          sleep 5; cp ~/Library/Logs/DiagnosticReports/Pixel*.ips build/shots/ 2>/dev/null || true
+          (cd build/shots && avconvert --preset Preset640x480 --source film.mp4 --output small.mp4 --replace && mv small.mp4 film.mp4) || true
+          mkdir -p build/film; mv build/shots/film.mp4 build/film/ || true; ls -la build/film
+          cp ~/Library/Logs/DiagnosticReports/Pixel*.ips build/shots/ 2>/dev/null || true
           for f in build/shots/*.ips; do test -f "$f" && python3 tools/why.py "$f" || true; done
           exit $ok
       - uses: actions/upload-artifact@v7
@@ -101,4 +103,10 @@ jobs:
         with:
           name: simulator-pictures-${{ matrix.part }}
           path: mobile/ios/build/shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: film-${{ matrix.part }}
+          path: mobile/ios/build/film
           if-no-files-found: ignore

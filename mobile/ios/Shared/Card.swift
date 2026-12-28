@@ -178,7 +178,7 @@ struct Words: View {
             .frame(width: room * cell, alignment: side)
             .fixedSize(horizontal: false, vertical: true)
     }
-    /// The clock runs by itself, as a timer whose seconds are cut off: a colon and two digits, 59 cells.
+    /// The clock runs by itself, as a timer. Its seconds, a colon and two digits or 59 cells, lie beyond the edge, and the font leaves them blank.
     @ViewBuilder private var number: some View {
         let unit = cell * plan.scale
         let font = Font.custom("PixelNumbers-Regular", fixedSize: 50 * unit)

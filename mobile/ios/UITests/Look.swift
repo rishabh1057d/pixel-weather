@@ -98,8 +98,10 @@ final class WidgetLook: Look {
     func testWidget() {
         makeYours()
         rest(3)
-        XCUIDevice.shared.press(.home); rest(1)
-        home.swipeLeft(); rest(1)
+        // To the page of the app, to the first one, and to the second, which has room.
+        XCUIDevice.shared.press(.home); rest(2)
+        XCUIDevice.shared.press(.home); rest(2)
+        home.swipeLeft(); rest(2); shot("home-second")
         addWidget(large: true)
         for i in 0..<4 { rest(i == 0 ? 6 : 0.7); shot("widget-large-\(i)") }
         // The bars, wherever the widget has come to lie.
@@ -111,6 +113,8 @@ final class WidgetLook: Look {
             home.buttons["1 pm"].firstMatch.tap(); rest(3); shot("widget-touched-13")
             rest(30); shot("widget-back-to-now")
         } else { print(home.debugDescription); XCTFail("no hours to touch") }
+        XCUIDevice.shared.press(.home); rest(2)
+        XCUIDevice.shared.press(.home); rest(2)
         addWidget(large: false)
         rest(6); shot("widget-both")
         rest(10)

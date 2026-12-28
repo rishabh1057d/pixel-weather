@@ -122,8 +122,15 @@ struct Home: View {
         Picker("", selection: to) { ForEach(all, id: \.1) { Text($0.0).tag($0.1) } }.pickerStyle(.segmented).fixedSize()
     }
     private func swatch(_ c: Colours) -> Color {
+        switch c {
+        case .rose: return Color(red: 0.91, green: 0.45, blue: 0.60)
+        case .lavender: return Color(red: 0.62, green: 0.55, blue: 0.90)
+        case .mint: return Color(red: 0.36, green: 0.76, blue: 0.67)
+        case .honey: return Color(red: 0.90, green: 0.64, blue: 0.30)
+        case .own: break
+        }
         var w = keeper.wishes
-        w.colours = c
+        w.colours = .own
         var ask = CardPlan(w, forecast: keeper.forecast, at: Date(), tall: true).ask
         return Drawing.word(2, &ask)
     }

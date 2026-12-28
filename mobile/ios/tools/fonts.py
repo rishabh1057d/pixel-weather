@@ -19,7 +19,7 @@ def glyph(full):
     return pen.glyph()
 
 
-def build(name, order, cmap, glyf, widths, ascent):
+def build(name, order, cmap, glyf, widths, ascent, rules=None):
     f = FontBuilder(EM, isTTF=True)
     f.setupGlyphOrder(order)
     f.setupCharacterMap(cmap)
@@ -29,6 +29,8 @@ def build(name, order, cmap, glyf, widths, ascent):
     f.setupNameTable({'familyName': name, 'styleName': 'Regular', 'psName': name + '-Regular', 'fullName': name + ' Regular', 'uniqueFontIdentifier': name + '-Regular', 'version': 'Version 1.0'})
     f.setupOS2(sTypoAscender=ascent, sTypoDescender=0, sTypoLineGap=0, usWinAscent=ascent, usWinDescent=0)
     f.setupPost(isFixedPitch=1)
+    if rules:
+        f.addOpenTypeFeatures(rules)
     f.save(os.path.join(os.path.dirname(__file__), '..', 'Shared', 'Fonts', name + '.ttf'))
 
 
@@ -115,6 +117,12 @@ shapes = {n: stamp(b) for n, b in zip(['zero', 'one', 'two', 'three', 'four', 'f
 shapes.update({'.notdef': set(), 'space': set(), 'colon': block(0, 11, PEN, PEN) | block(0, 26, PEN, PEN), 'degree': ring(7.5), 'minus': block(0, 18, 14, PEN)})
 wide = {n: (WIDE + GAP) * CELL for n in shapes}
 wide.update({'colon': (PEN + GAP) * CELL, 'degree': 15 * CELL, 'minus': 18 * CELL, 'space': 8 * CELL})
+# In 10:58:07 the last three are blank and as wide as ever: a widget's clock is a timer, and shows no seconds.
+shapes.update({'colon.off': set(), 'digit.off': set()})
+wide.update({'colon.off': wide['colon'], 'digit.off': wide['zero']})
+DIGITS = 'zero one two three four five six seven eight nine'
+RULES = '@D = [%s];\nlookup OFF { sub colon by colon.off; %s } OFF;\nfeature calt { sub colon @D @D colon\' lookup OFF @D\' lookup OFF @D\' lookup OFF; } calt;' % (
+    DIGITS, ' '.join('sub %s by digit.off;' % d for d in DIGITS.split()))
 marks = dict(names)
 marks.update({ord('\u00b0'): 'degree', ord('-'): 'minus', 0x2212: 'minus'})
-build('PixelNumbers', list(shapes), marks, {n: outline(c) if c else TTGlyphPen(None).glyph() for n, c in shapes.items()}, wide, TALL * CELL)
+build('PixelNumbers', list(shapes), marks, {n: outline(c) if c else TTGlyphPen(None).glyph() for n, c in shapes.items()}, wide, TALL * CELL, RULES)
