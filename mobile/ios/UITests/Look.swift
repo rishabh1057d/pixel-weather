@@ -1,19 +1,20 @@
 import XCTest
 
 /// Uses the app and the widget as a person would, and takes pictures on the way.
-final class Look: XCTestCase {
+class Look: XCTestCase {
     let app = XCUIApplication()
     let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     override func setUp() { continueAfterFailure = true }
-    private func shot(_ name: String) {
+    func shot(_ name: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = name; a.lifetime = .keepAlways
         add(a)
     }
-    private func rest(_ s: Double) { Thread.sleep(forTimeInterval: s) }
+    func rest(_ s: Double) { Thread.sleep(forTimeInterval: s) }
 
-    func test1App() {
+    /// Types a name and chooses a city.
+    func makeYours() {
         app.launch()
         rest(3); shot("app-first")
         let name = app.textFields["name"]
@@ -28,6 +29,12 @@ final class Look: XCTestCase {
         XCTAssert(first.waitForExistence(timeout: 20))
         rest(1); shot("app-city"); first.tap()
         rest(4); shot("app-yours")
+    }
+}
+
+final class AppLook: Look {
+    func testApp() {
+        makeYours()
         let card = app.descendants(matching: .any)["card"].firstMatch
         XCTAssert(card.waitForExistence(timeout: 5))
         let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
@@ -41,9 +48,10 @@ final class Look: XCTestCase {
             for _ in 0..<6 where !b.isHittable { app.scrollViews.firstMatch.swipeDown(); app.scrollViews.element(boundBy: 1).swipeLeft(velocity: .slow) }
             if b.isHittable { b.tap(); rest(1.2); shot("app-scene-" + s) } else { XCTFail("no scene " + s) }
         }
-        rest(8)
     }
+}
 
+final class WidgetLook: Look {
     private func addWidget(large: Bool) {
         home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.2)
         rest(1)
@@ -67,7 +75,9 @@ final class Look: XCTestCase {
         rest(2)
     }
 
-    func test2Widget() {
+    func testWidget() {
+        makeYours()
+        rest(3)
         XCUIDevice.shared.press(.home); rest(1)
         home.swipeLeft(); rest(1)
         addWidget(large: true)

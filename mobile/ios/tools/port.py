@@ -1,6 +1,6 @@
 """Turns src/Scene.cs and src/Overlay.cs into the C++ that the iPhone draws with, in Core/.
 
-Run it from the project's folder after changing the C#. tools/compare.sh then proves that both draw the same."""
+Run it from the project's folder after changing the C#. tools/Reference.cs and tools/compare.cpp prove that both draw the same; .github/workflows/iphone.yml shows how."""
 import re, sys
 
 SRC, OUT = 'src/', 'mobile/ios/Core/'
@@ -89,7 +89,7 @@ s = swap(s, [
     ('n.ToString("00")', 'Two(n)'), ('(m % 60).ToString("00")', 'Two(m % 60)'), ('h.ToString("00")', 'Two(h)'),
     ('return n < 12 ? n + " am" : (n - 12) + " pm";', 'return n < 12 ? std::to_string(n) + " am" : std::to_string(n - 12) + " pm";'),
     ('return (h % 12 == 0 ? 12 : h % 12) + ":" + mm', 'return std::to_string(h % 12 == 0 ? 12 : h % 12) + ":" + mm'),
-    ('double[] list' if False else 'void Plant(Arr<double> list', 'void Plant(Arr<double> list'),
+    
     ('(j % T) / (double)T', '(j % T) / (double)T'),
     ('(tier * T - Math::Abs(e) * 1.6 + T) % T', 'Mod(tier * T - Math::Abs(e) * 1.6 + T, T)'),
     ('(i * 0.61803) % 1', 'Mod(i * 0.61803, 1)'),

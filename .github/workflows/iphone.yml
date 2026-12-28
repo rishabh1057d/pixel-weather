@@ -24,6 +24,11 @@ jobs:
           mobile/ios/build/Reference.exe mobile/ios/build/reference.bin
           g++ -std=c++17 -O2 -ffp-contract=off -static mobile/ios/tools/compare.cpp -o mobile/ios/build/compare.exe
           mobile/ios/build/compare.exe mobile/ios/build/reference.bin
+      - name: No moment of any day breaks the drawing
+        shell: bash
+        run: |
+          g++ -std=c++17 -O2 -D_GLIBCXX_ASSERTIONS -static mobile/ios/Core/pixel.cpp mobile/ios/tools/shake.cpp -o mobile/ios/build/shake.exe
+          mobile/ios/build/shake.exe 1 20 2> /dev/null
 
   phone:
     runs-on: macos-15
@@ -59,7 +64,11 @@ jobs:
 
   look:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [App, Widget]
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -76,17 +85,20 @@ jobs:
           xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim CODE_SIGN_IDENTITY=- build-for-testing > build.log 2>&1 || { grep -E 'error:' build.log | sort -u | head -60; tail -5 build.log; exit 1; }
           xcrun simctl bootstatus "$id"
           mkdir -p build/shots
-          xcrun simctl spawn "$id" log stream --level debug --predicate 'process == "PixelWidget"' > build/shots/widget.log 2>&1 & words=$!
+          xcrun simctl spawn "$id" log stream --predicate 'process == "PixelWidget" AND eventMessage BEGINSWITH "PixelWidget:"' > build/shots/widget.log 2>&1 & words=$!
           xcrun simctl io "$id" recordVideo --codec h264 build/shots/film.mp4 & film=$!
-          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim -resultBundlePath build/look.xcresult test-without-building > build/shots/test.log 2>&1 && ok=0 || ok=$?
+          xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -destination "id=$id" -derivedDataPath build/sim -resultBundlePath build/look.xcresult -only-testing:Look/${{ matrix.part }}Look test-without-building > build/shots/test.log 2>&1 && ok=0 || ok=$?
           kill -INT $film; wait $film || true; kill $words || true
           xcrun xcresulttool export attachments --path build/look.xcresult --output-path build/shots/pictures || true
           grep -E 'Test Case|error:|PixelWidget:' build/shots/test.log | head -40 || true
           grep -h 'PixelWidget:' build/shots/widget.log | head -20 || true
+          # Why a program stopped, if one did.
+          sleep 5; cp ~/Library/Logs/DiagnosticReports/Pixel*.ips build/shots/ 2>/dev/null || true
+          for f in build/shots/*.ips; do test -f "$f" && python3 tools/why.py "$f" || true; done
           exit $ok
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: simulator-pictures
+          name: simulator-pictures-${{ matrix.part }}
           path: mobile/ios/build/shots
           if-no-files-found: ignore
