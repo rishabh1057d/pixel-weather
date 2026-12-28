@@ -125,7 +125,7 @@ struct Home: View {
         var w = keeper.wishes
         w.colours = c
         var ask = CardPlan(w, forecast: keeper.forecast, at: Date(), tall: true).ask
-        return Drawing(&ask, seconds: 0).word(2)
+        return Drawing.word(2, &ask)
     }
 }
 
@@ -149,7 +149,7 @@ struct LiveCard: View {
                 if let image = picture(plan, now) {
                     Image(decorative: image, scale: 1).interpolation(.none).resizable()
                 }
-                Words(plan: plan, cell: cell)
+                Words(plan: plan, cell: cell, alone: false)
             }
         }
         .frame(width: wide, height: 284 * cell)
@@ -162,7 +162,7 @@ struct LiveCard: View {
         .accessibilityIdentifier("card")
         .accessibilityLabel("The card. Drag to look through the day.")
     }
-    private func hour(_ now: Date) -> Double { CardPlan(wishes, forecast: forecast, at: now, tall: true).ask.hour }
+    private func hour(_ now: Date) -> Double { min(CardPlan.now(forecast, now), 23.999) }
     private func picture(_ plan: CardPlan, _ now: Date) -> CGImage? {
         var ask = plan.ask
         // Twelve steps a second, like the print it is.

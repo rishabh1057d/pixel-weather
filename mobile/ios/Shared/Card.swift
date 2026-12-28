@@ -3,7 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Everything one card says and shows at one moment. The app and the widget make it the same way.
-struct CardPlan {
+/// It is a class because SwiftUI compares the values it is given field by field, and stops the program over the C structure in this one.
+final class CardPlan {
     var ask = PixelAsk()
     var hello = "", name = "", number = "", line = "", more = ""
     /// Counted from here, a timer reads as the clock. Nil when the number does not run.
@@ -76,8 +77,14 @@ struct CardPlan {
         ask.wordsFoot = more.isEmpty ? 54 : 70
         if bare { ask.numbersLeft = 276; ask.numbersFoot = 0; ask.wordsRight = 0; ask.wordsFoot = 0 }
         ask.rows = Int32(tall ? PIXEL_TALL : 129)
-        let p = Drawing(&ask, seconds: 0)
-        ink = p.word(3); dark = p.word(0)
+        ink = Drawing.word(3, &ask); dark = Drawing.word(0, &ask)
+    }
+
+    /// The hour of the day where the city is.
+    static func now(_ forecast: Forecast?, _ date: Date) -> Double {
+        if let day = forecast?.day(at: date) { return day.hour }
+        let own = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return Double(own.hour!) + Double(own.minute!) / 60
     }
 
     static func greeting(_ hour: Int) -> String {
@@ -108,13 +115,16 @@ struct Drawing {
         cells = [UInt8](repeating: 0, count: Int(PIXEL_WIDTH) * rows)
         pixel_draw(&ask, &cells, &inks)
     }
-    private func bytes<T>(_ v: T) -> [UInt8] { withUnsafeBytes(of: v) { Array($0) } }
-    func word(_ n: Int) -> Color {
+    private static func bytes<T>(_ v: T) -> [UInt8] { withUnsafeBytes(of: v) { Array($0) } }
+    /// One of the four colours for words, without a picture.
+    static func word(_ n: Int, _ ask: inout PixelAsk) -> Color {
+        var inks = PixelInks()
+        pixel_draw(&ask, nil, &inks)
         let b = bytes(inks.words)
         return Color(.sRGB, red: Double(b[n * 3]) / 255, green: Double(b[n * 3 + 1]) / 255, blue: Double(b[n * 3 + 2]) / 255)
     }
     var image: CGImage? {
-        guard let rgb = CGColorSpace(name: CGColorSpace.sRGB), let space = CGColorSpace(indexedBaseSpace: rgb, last: 7, colorTable: bytes(inks.inks)), let data = CGDataProvider(data: Data(cells) as CFData) else { return nil }
+        guard let rgb = CGColorSpace(name: CGColorSpace.sRGB), let space = CGColorSpace(indexedBaseSpace: rgb, last: 7, colorTable: Self.bytes(inks.inks)), let data = CGDataProvider(data: Data(cells) as CFData) else { return nil }
         return CGImage(width: Int(PIXEL_WIDTH), height: rows, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: Int(PIXEL_WIDTH), space: space, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
     /// As a small file, which is how a widget keeps many of them in little memory.
@@ -129,6 +139,8 @@ struct Drawing {
 struct Words: View {
     let plan: CardPlan
     let cell: CGFloat
+    /// Whether the clock has to run by itself, as in a widget.
+    var alone = true
 
     var body: some View {
         let left = CGFloat(plan.low ? 18 : 20), room = CGFloat(plan.ask.numbersLeft) - 26
@@ -151,19 +163,19 @@ struct Words: View {
                 text(plan.name, 18, room).at(left, 47.5, cell)
             }
             if !plan.more.isEmpty { text(plan.more, 10.5, 150).at(left, 63, cell) }
-            text(plan.line, 11.5, 170).frame(width: 236 * cell, alignment: .trailing).at(20, plan.low ? 60 : 76, cell)
+            text(plan.line, 11.5, 236, .trailing).at(20, plan.low ? 60 : 76, cell)
             // A hard shadow under the numbers, as in the picture's print.
             number.foregroundStyle(plan.dark).offset(x: 2 * cell, y: 2 * cell)
             number.foregroundStyle(plan.ink)
     }
 
-    private func text(_ s: String, _ size: CGFloat, _ room: CGFloat) -> some View {
+    private func text(_ s: String, _ size: CGFloat, _ room: CGFloat, _ side: Alignment = .leading) -> some View {
         Text(s)
             .font(.custom("HedvigLettersSans-Regular", fixedSize: size * cell))
             .lineLimit(1).minimumScaleFactor(0.6)
             .foregroundStyle(plan.ink)
             .shadow(color: plan.dark, radius: 1.6 * cell).shadow(color: plan.dark.opacity(0.8), radius: 2.6 * cell)
-            .frame(maxWidth: room * cell, alignment: .leading)
+            .frame(width: room * cell, alignment: side)
             .fixedSize(horizontal: false, vertical: true)
     }
     /// The clock runs by itself, as a timer whose seconds are cut off: a colon and two digits, 59 cells.
@@ -171,7 +183,7 @@ struct Words: View {
         let unit = cell * plan.scale
         let font = Font.custom("PixelNumbers-Regular", fixedSize: 50 * unit)
         Group {
-            if let clock = plan.clock {
+            if alone, let clock = plan.clock {
                 (Text(plan.lead) + Text(clock, style: .timer)).font(font).lineLimit(1).multilineTextAlignment(.trailing)
                     .frame(width: 300 * unit, height: 41 * unit, alignment: .trailing)
                     .offset(x: 59 * unit)

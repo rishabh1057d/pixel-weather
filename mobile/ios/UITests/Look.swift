@@ -61,6 +61,10 @@ final class WidgetLook: Look {
         if more.waitForExistence(timeout: 4) { more.tap() }
         let search = home.searchFields.firstMatch
         XCTAssert(search.waitForExistence(timeout: 10))
+        search.tap()
+        // The keyboard explains itself once.
+        let go = home.buttons["Continue"].firstMatch
+        if go.waitForExistence(timeout: 4) { go.tap(); rest(1) }
         search.tap(); search.typeText("Pixel")
         rest(2)
         let row = home.staticTexts["Pixel Weather"].firstMatch

@@ -41,6 +41,9 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
     if (const Tint* tint = TintOf(a.tint)) own.Dress(*tint);
     double at = x.day ? x.Hour(h, real.Solar(h)) : h;
     Palette p = own.PaletteAt(at);
+    if (inks)
+        for (int k = 0; k < 4; k++) for (int z = 0; z < 3; z++) { inks->inks[k][z] = (uint8_t)p.A[k][z]; inks->inks[k + 4][z] = (uint8_t)p.B[k][z]; inks->words[k][z] = (uint8_t)p.Mix[k][z]; }
+    if (!cells) return;
 
     // A low card keeps the shore: part of the sky goes, and the bank comes up.
     int top = tall ? 0 : M::Clamp(SH - rows - 43, 0, 60), up = tall ? 0 : SH - rows - top;
@@ -76,8 +79,6 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
             }
             cells[i] = (uint8_t)(arrived ? ink + 4 : ink);
         }
-    if (inks)
-        for (int k = 0; k < 4; k++) for (int z = 0; z < 3; z++) { inks->inks[k][z] = (uint8_t)p.A[k][z]; inks->inks[k + 4][z] = (uint8_t)p.B[k][z]; inks->words[k][z] = (uint8_t)p.Mix[k][z]; }
 }
 
 extern "C" double pixel_cell(double hour) { return Overlay::HourToCell(hour); }
