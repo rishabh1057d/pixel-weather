@@ -3,7 +3,7 @@ import Foundation
 /// The forecast, from Open-Meteo (https://open-meteo.com, CC BY 4.0).
 struct Forecast: Codable {
     struct Answer: Codable {
-        struct Hourly: Codable { let time: [String]; let temperature_2m: [Double?]; let weather_code: [Int?] }
+        struct Hourly: Codable { let time: [String]; let temperature_2m: [Double?]; let weather_code: [Int?]; var apparent_temperature: [Double?]? }
         struct Daily: Codable { let sunrise: [String?]; let sunset: [String?] }
         let utc_offset_seconds: Double
         let hourly: Hourly
@@ -56,6 +56,29 @@ struct Forecast: Codable {
         return Day(temps: temps, codes: codes, sunrise: Self.clock(answer.daily.sunrise[n], number), sunset: Self.clock(answer.daily.sunset[n], number), hour: (local - Double(number) * 86400) / 3600, number: number)
     }
 
+    /// The line of what is worth knowing at that time.
+    func fact(at date: Date, fahrenheit: Bool, clock24: Bool, sunset: Bool) -> String {
+        guard let first = answer.hourly.time.first.flatMap(Self.day), !answer.hourly.temperature_2m.isEmpty else { return "" }
+        let hour = (date.timeIntervalSince1970 + answer.utc_offset_seconds) / 3600 - Double(first) * 24
+        var code = 0
+        let sky = answer.hourly.weather_code.map { c -> Facts.Sky in code = c ?? code; return Facts.Sky(code: code) }
+        var sun: [Double] = []
+        for i in 0..<min(answer.daily.sunrise.count, answer.daily.sunset.count) {
+            let up = Self.clock(answer.daily.sunrise[i], first + i), down = Self.clock(answer.daily.sunset[i], first + i)
+            // Near the poles it can stay down, or up.
+            let none = up == down || down - up >= 24
+            sun += none ? [.nan, .nan] : [Double(i) * 24 + up, Double(i) * 24 + down]
+        }
+        func value(_ all: [Double?]?) -> Double {
+            guard let all, hour >= 0 else { return .nan }
+            let i = min(all.count - 1, Int(hour)), j = min(all.count - 1, i + 1)
+            guard i >= 0, let a = all[i], let b = all[j] else { return .nan }
+            let v = a + (b - a) * min(1, hour - Double(i))
+            return fahrenheit ? v * 9 / 5 + 32 : v
+        }
+        return Facts.line(sky, hour: hour, sun: sun, temp: value(answer.hourly.temperature_2m), feels: value(answer.hourly.apparent_temperature), fahrenheit: fahrenheit, clock24: clock24, sunset: sunset)
+    }
+
     // ---- asking for it ----
     private static func ask(_ address: String, _ items: [String: String]) async throws -> Data {
         var c = URLComponents(string: address)!
@@ -77,7 +100,7 @@ struct Forecast: Codable {
         let old = kept(for: place)
         if let old, abs(old.fetched.timeIntervalSinceNow) < fresh { return old }
         do {
-            let data = try await ask("https://api.open-meteo.com/v1/forecast", ["latitude": two(place.lat), "longitude": two(place.lon), "hourly": "temperature_2m,weather_code", "daily": "sunrise,sunset", "timezone": "auto", "forecast_days": "3"])
+            let data = try await ask("https://api.open-meteo.com/v1/forecast", ["latitude": two(place.lat), "longitude": two(place.lon), "hourly": "temperature_2m,weather_code,apparent_temperature", "daily": "sunrise,sunset", "timezone": "auto", "forecast_days": "3"])
             let new = Forecast(place: place, fetched: Date(), answer: try JSONDecoder().decode(Answer.self, from: data))
             guard new.day(at: Date()) != nil else { return old }
             if let kept = try? JSONEncoder().encode(new) { UserDefaults.standard.set(kept, forKey: key(place)) }

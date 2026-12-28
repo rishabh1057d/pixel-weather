@@ -13,18 +13,21 @@ class Look: XCTestCase {
     }
     func rest(_ s: Double) { Thread.sleep(forTimeInterval: s) }
 
-    /// Types a name and chooses a city.
+    /// Chooses a city.
     func makeYours() {
         app.launch()
         rest(3); shot("app-first")
-        let name = app.textFields["name"]
-        for _ in 0..<4 where !name.isHittable { app.scrollViews.firstMatch.swipeUp() }
-        XCTAssert(name.waitForExistence(timeout: 5))
-        name.tap(); name.typeText("Her Name\n")
-        app.buttons["city"].tap()
+        let city = app.buttons["city"]
+        XCTAssert(city.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !city.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        city.tap()
         let field = app.searchFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 5))
-        field.tap(); field.typeText("Jaipur")
+        field.tap()
+        // The keyboard explains itself once.
+        let go = app.buttons["Continue"].firstMatch
+        if go.waitForExistence(timeout: 2) { go.tap(); rest(1) }
+        field.typeText("Jaipur")
         let first = app.staticTexts["Jaipur"].firstMatch
         XCTAssert(first.waitForExistence(timeout: 20))
         rest(1); shot("app-city"); first.tap()
@@ -43,15 +46,22 @@ final class AppLook: Look {
             shot("app-drag-\(i)")
         }
         rest(6); shot("app-back-to-now")
+        // A touch on the bars goes there slowly enough to watch, and one on the sky goes back.
+        for (n, x) in [(20, 0.8), (6, 0.29)] {
+            card.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.93)).tap()
+            for i in 0..<5 { shot("app-glide-\(n)-\(i)"); rest(0.15) }
+            rest(1.5); shot("app-glide-\(n)-there")
+        }
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap(); rest(3); shot("app-reset")
         // Back up to the scenes, and along their row.
         let any = app.buttons["scene-surprise"], width = app.frame.width
         for _ in 0..<5 where !any.exists || any.frame.minY < card.frame.maxY {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
         }
-        for s in ["weather", "blossoms", "lanterns", "aurora", "beach", "fireflies"] {
+        for s in ["weather", "hills", "blossoms", "lanterns", "aurora", "beach", "fireflies"] {
             let b = app.buttons["scene-" + s]
             for _ in 0..<6 where !b.exists || b.frame.midX > width - 40 {
-                let y = any.exists ? any.frame.midY : app.buttons["scene-blossoms"].frame.midY
+                let y = any.exists ? any.frame.midY : app.buttons["scene-hills"].exists ? app.buttons["scene-hills"].frame.midY : app.buttons["scene-lanterns"].frame.midY
                 let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width * 0.8, dy: y))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -width * 0.4, dy: 0)))
             }
@@ -115,9 +125,12 @@ final class WidgetLook: Look {
         print("found \(card.count) parts of the widget")
         let hour = home.buttons["6 pm"].firstMatch
         if hour.waitForExistence(timeout: 5) {
-            hour.tap(); rest(3); shot("widget-touched-18")
-            home.buttons["1 pm"].firstMatch.tap(); rest(3); shot("widget-touched-13")
-            rest(30); shot("widget-back-to-now")
+            hour.tap(); rest(6); shot("widget-touched-18")
+            home.buttons["1 pm"].firstMatch.tap(); rest(6); shot("widget-touched-13")
+            home.buttons["10 pm"].firstMatch.tap(); rest(6); shot("widget-touched-22")
+            home.buttons["Now"].firstMatch.tap(); rest(6); shot("widget-sky")
+            home.buttons["6 am"].firstMatch.tap(); rest(6); shot("widget-touched-6")
+            rest(26); shot("widget-back-to-now")
         } else { print(home.debugDescription); XCTFail("no hours to touch") }
         XCUIDevice.shared.press(.home); rest(2)
         XCUIDevice.shared.press(.home); rest(2)

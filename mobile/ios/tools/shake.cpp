@@ -17,8 +17,8 @@ int main(int, char** v)
         PixelAsk a; std::memset(&a, 0, sizeof a);
         for (int i = 0; i < 25; i++) { a.temps[i] = u(-40, 120); a.codes[i] = codes[r() % 15]; }
         a.hours = r() % 5 ? 25 : r() % 26; a.sunrise = u(3, 9); a.sunset = u(15, 26); if (r() % 20 == 0) a.sunrise = a.sunset = NAN;
-        a.fahrenheit = r() % 2; a.look = r() % 6; a.tint = r() % 5; a.rows = r() % 3 ? 284 : r() % 2 ? 129 : 216; a.moon = u(0, 360); a.south = r() % 2;
-        a.wordsRight = (int)u(0, 190); a.wordsFoot = (int)u(0, 80); a.numbersLeft = (int)u(100, 277); a.numbersFoot = (int)u(0, 90); a.waiting = r() % 10 == 0;
+        a.fahrenheit = r() % 2; a.look = r() % PIXEL_LOOKS; a.tint = r() % 5; a.rows = r() % 3 ? 284 : r() % 2 ? 129 : 216; a.moon = u(0, 360); a.south = r() % 2;
+        a.wordsRight = (int)u(0, 190); a.wordsFoot = (int)u(0, 80); a.numbersLeft = (int)u(100, 277); a.numbersFoot = (int)u(0, 90); a.waiting = r() % 10 == 0; a.clock = r() % 2 ? -1 : r() % 1440; a.clock24 = r() % 2;
         std::vector<uint8_t> cells(PIXEL_WIDTH * a.rows); PixelInks k; char w[80];
         double h = u(0, 24), way = u(-3, 3);
         std::fprintf(stderr, "look %d tint %d rows %d hours %d rise %.3f set %.3f waiting %d hour %.4f\n", a.look, a.tint, a.rows, a.hours, a.sunrise, a.sunset, a.waiting, h);

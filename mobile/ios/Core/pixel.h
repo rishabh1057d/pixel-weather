@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-enum { PIXEL_WIDTH = 276, PIXEL_TALL = 284, PIXEL_LAND = 216, PIXEL_LAKE = 142 };
+enum { PIXEL_WIDTH = 276, PIXEL_TALL = 284, PIXEL_LAND = 216, PIXEL_LAKE = 142, PIXEL_LOOKS = 7 };
 /// Seconds after which every picture starts over.
 #define PIXEL_LOOP 4.8
 
@@ -13,7 +13,7 @@ typedef struct {
     /// The day: 25 hours from its midnight, weather as WMO codes; the sun as hours, NAN when unknown.
     double temps[25]; int32_t codes[25]; int32_t hours;
     double sunrise, sunset; int32_t fahrenheit;
-    /// 0 the weather, then blossoms, lanterns, northern lights, beach, fireflies.
+    /// 0 the weather, then blossoms, lanterns, northern lights, beach, fireflies, misty hills.
     int32_t look;
     /// 0 the scene's own inks, then rose, lavender, mint, honey.
     int32_t tint;
@@ -25,6 +25,8 @@ typedef struct {
     int32_t wordsRight, wordsFoot, numbersLeft, numbersFoot;
     /// No forecast yet: the bars lie flat.
     int32_t waiting;
+    /// The big clock as part of the picture, in minutes since midnight; below 0 for none.
+    int32_t clock, clock24;
 } PixelAsk;
 
 typedef struct { uint8_t inks[8][3]; uint8_t words[4][3]; } PixelInks;

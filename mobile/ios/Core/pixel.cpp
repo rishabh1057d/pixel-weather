@@ -1,5 +1,6 @@
 #include "pixel.h"
 #include "Extra.hpp"
+#include "Numbers.hpp"
 #include <map>
 #include <mutex>
 using namespace pixel;
@@ -14,12 +15,17 @@ static const Tint* TintOf(int n)
     static const Tint all[] = { two(232, 92, 138, 255, 176, 160), two(124, 104, 220, 240, 150, 210), two(48, 168, 150, 240, 214, 150), two(214, 130, 50, 250, 200, 110) };
     return n >= 1 && n <= 4 ? &all[n - 1] : nullptr;
 }
+static Look LookOf(const PixelAsk& a) { return (Look)M::Clamp((int)a.look, 0, PIXEL_LOOKS - 1); }
+/// Every scene has the same day, in inks of its own.
 static Day DayOf(const PixelAsk& a)
 {
+    static std::map<Look, Arr<Stop>> inks;
+    Arr<Stop>& own = inks[LookOf(a)];
+    if (own.Length == 0) own = Extra::Colours(LookOf(a));
     int n = M::Clamp((int)a.hours, 2, 25);
     Arr<HourEntry> e(n);
     for (int i = 0; i < n; i++) e[i] = Day::FromCode(a.temps[i], a.codes[i]);
-    return Day(e, a.sunrise, a.sunset, a.fahrenheit != 0);
+    return Day(e, a.sunrise, a.sunset, a.fahrenheit != 0, own);
 }
 
 extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
@@ -27,32 +33,26 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
     std::lock_guard<std::mutex> hold(one);
     const PixelAsk& a = *ask;
     const int CW = Scene::CW, SH = Scene::SH;
-    int look = M::Clamp((int)a.look, 0, 5), rows = M::Clamp((int)a.rows, 100, (int)PIXEL_TALL);
+    int rows = M::Clamp((int)a.rows, 100, (int)PIXEL_TALL);
     bool tall = rows > SH;
-    std::unique_ptr<Extra>& kept = made[look];
-    if (!kept) kept = std::make_unique<Extra>((Look)look);
-    Extra& x = *kept;
-    Scene& s = *x.scene;
-
-    Day real = DayOf(a);
+    Day day = DayOf(a);
+    if (const Tint* tint = TintOf(a.tint)) day.Dress(*tint);
     double h = M::Clamp(a.hour, 0, 23.999), t = std::fmod(a.seconds, Scene::LOOP);
-    Day own = x.day ? *x.day : real;
-    if (x.day) { own.stops = Arr<Stop>(x.day->stops.Length); for (int i = 0; i < own.stops.Length; i++) own.stops[i] = x.day->stops[i]; }
-    if (const Tint* tint = TintOf(a.tint)) own.Dress(*tint);
-    double at = x.day ? x.Hour(h, real.Solar(h)) : h;
-    Palette p = own.PaletteAt(at);
+    Palette p = day.PaletteAt(h);
     if (inks)
         for (int k = 0; k < 4; k++) for (int z = 0; z < 3; z++) { inks->inks[k][z] = (uint8_t)p.A[k][z]; inks->inks[k + 4][z] = (uint8_t)p.B[k][z]; inks->words[k][z] = (uint8_t)p.Mix[k][z]; }
     if (!cells) return;
+    std::unique_ptr<Extra>& kept = made[(int)LookOf(a)];
+    if (!kept) kept = std::make_unique<Extra>(LookOf(a));
+    Extra& x = *kept;
+    Scene& s = *x.scene;
 
     // A low card keeps the shore: part of the sky goes, and the bank comes up.
     int top = tall ? 0 : M::Clamp(SH - rows - 43, 0, 60), up = tall ? 0 : SH - rows - top;
     Arr<byte> bank = s.bank;
     if (up > 0) {
         Arr<byte> b(bank.Length);
-        for (int i = 0; i < b.Length - up * CW; i++) b[i] = bank[i + up * CW];
-        // Palms would reach into the numbers.
-        if (x.look == Look::Beach) for (int y = 0; y < SH - up; y++) for (int q = 0; q < CW; q++) if (y < M::Round(Extra::SandTop(q / 2.0) * 2) - up - 5) b[y * CW + q] = 0;
+        for (int i = 0; i < b.Length - up * CW; i++) b[i] = x.look == Look::Beach && x.palms[i + up * CW] != 0 && x.sand[i + up * CW] == 0 ? 0 : bank[i + up * CW];
         for (int i = b.Length - up * CW; i < b.Length; i++) b[i] = 1;
         s.bank = b;
     }
@@ -60,14 +60,17 @@ extern "C" void pixel_draw(const PixelAsk* ask, uint8_t* cells, PixelInks* inks)
     s.Moon = a.moon; s.South = a.south != 0;
     s.GapLeft = a.wordsRight / 2.0; s.GapRight = a.numbersLeft / 2.0; s.WordsFoot = (a.wordsFoot + top) / 2.0; s.NumbersFoot = (a.numbersFoot + top) / 2.0;
     s.keptDay = nullptr;
-    x.t = t; x.top = top;
+    x.t = t; x.top = top; x.up = up;
+    x.H = day.Solar(h); x.night = Light::NightAt(x.H); x.sky = day.LevelsAt(h); x.settled = std::max(s.White, day.Settled(h)); x.tones = p.Tone;
     x.wordsRight = a.wordsRight; x.wordsFoot = a.wordsFoot; x.numbersLeft = a.numbersLeft; x.numbersFoot = a.numbersFoot;
-    s.Render(own, p, at, t, t, 0, false, a.numbersLeft);
+    s.Render(day, p, h, t, t, 0, false, a.numbersLeft);
     s.bank = bank;
-    if (tall) Overlay::Strip(s.Idx, real, h, 0, 1e9, a.waiting != 0);
+    if (tall) Overlay::Strip(s.Idx, day, h, 0, 1e9, a.waiting != 0);
+
+    if (a.clock >= 0) Numbers::Draw(s.Idx, top, a.clock / 60 % 24, a.clock % 60, a.clock24 != 0);
 
     // From inks to colours: those of the hour before, or of the next, which roll in from the light.
-    Body light = Light::LightAt(own.Solar(at));
+    Body light = Light::LightAt(x.H);
     double lx = light.X * 2, ly = light.Y * 2, reach = p.Wave * 1.4;
     for (int y = 0, i = 0; y < rows; y++)
         for (int q = 0; q < CW; q++, i++) {
@@ -99,6 +102,7 @@ extern "C" double pixel_moon(double seconds)
 }
 extern "C" int32_t pixel_words(const PixelAsk* ask, int32_t clock24, char* into, int32_t room)
 {
+    std::lock_guard<std::mutex> hold(one);
     Day d = DayOf(*ask);
     std::string s = d.ConditionLabel(ask->hour, clock24 != 0);
     int n = std::min((int)s.size(), room - 1);

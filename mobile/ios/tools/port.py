@@ -154,8 +154,8 @@ s = swap(s, [
     double Sink = 0;
     /// Without a cottage there is no smoke and no boat.
     bool Lonely = false;
-    /// Leaves the night to other lights.
-    bool Moonless = false;
+    /// How much snow lies on the land at least.
+    double White = 0;
     std::function<void()> OnInk;
     /// The gap between the words and the numbers, and how far down each goes, in units: up there the sun and the moon keep to it.
     double GapLeft = 0, GapRight = 0, WordsFoot = 0, NumbersFoot = 0;
@@ -168,6 +168,9 @@ s = swap(s, [
         if (b.X > right) b.X = M::Lerp(b.X, right, 1 - M::Smooth(NumbersFoot, NumbersFoot + 8, b.Y - 9));
         return b;
     }
+    /// How much deeper the sun goes where no land hides it, so that it has set at sunset.
+    double Dip = 0;
+    Body SunAt(double H) const { Body b = Lower(Light::SunAt(H)); b.Y += Dip * Math::Max(0, b.Y - 40); return b; }
 
     Scene(Maker land = nullptr, Maker trees = nullptr, Maker shore = nullptr)
     {
@@ -176,8 +179,12 @@ s = swap(s, [
         if (shore) shore(*this); else BuildBank();
 '''),
     ('        Plant(Pines, 0);\n        Plant(SmallPines, 0.1);\n', '        if (plants) plants(*this);\n        else { Plant(Pines, 0); Plant(SmallPines, 0.1); }\n'),
-    ('Body sun = Snap(Light::SunAt(H)), moon = Light::MoonAt(H);', 'Body sun = Snap(Lower(Light::SunAt(H))), moon = Lower(Light::MoonAt(H));\n        if (Moonless) moon.Up = false;'),
+    ('Body sun = Snap(Light::SunAt(H)), moon = Light::MoonAt(H);', 'Body sun = Snap(SunAt(H)), moon = Lower(Light::MoonAt(H));'),
     ('if (M::Hypot(ux - moon.X, uy - moon.Y) < moonR + 3) continue;', 'if (moon.Up && M::Hypot(ux - moon.X, uy - moon.Y) < moonR + 3) continue;'),
+    ('double settled = day.Settled(h);', 'double settled = Math::Max(White, day.Settled(h));'),
+    # The same day in other inks: `own` stands in for the clear day.
+    ('    Day(Arr<HourEntry> hourly, double sunriseAt, double sunsetAt, bool fahrenheit)\n    {\n', '    Arr<Stop> clear;\n    Day(Arr<HourEntry> hourly, double sunriseAt, double sunsetAt, bool fahrenheit, Arr<Stop> own = ClearDay)\n    {\n        clear = own;\n'),
+    ('if (dark) { all.Add(ClearDay[0]); all.Add(ClearDay[ClearDay.Length - 1]); }\n        else for (Stop c : ClearDay)', 'if (dark) { all.Add(clear[0]); all.Add(clear[clear.Length - 1]); }\n        else for (Stop c : clear)'),
     ('if (smoke > 0.05)', 'if (smoke > 0.05 && !Lonely)'),
     ('        DrawBoat(t, night', '        if (!Lonely) DrawBoat(t, night'),
     ('        // Nothing falls over the type', '        if (OnInk) OnInk();\n        // Nothing falls over the type'),

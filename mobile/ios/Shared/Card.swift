@@ -6,83 +6,86 @@ import UniformTypeIdentifiers
 /// It is a class because SwiftUI compares the values it is given field by field, and stops the program over the C structure in this one.
 final class CardPlan {
     var ask = PixelAsk()
-    var hello = "", name = "", number = "", line = "", more = ""
-    /// Counted from here, a timer reads as the clock. Nil when the number does not run.
+    /// On the left: the temperature with the day's range beside it, what the sky does, and the city.
+    var temp = "", high = "", low = "", line = "", city = ""
+    /// On the right, under the clock: am or pm, the date, and what is worth knowing now.
+    var number = "", half = "", day = "", fact = ""
+    /// The time of day it shows, in minutes.
+    var minutes = 0
+    /// Counted from here, a timer reads as the clock. Nil when the clock stands.
     var clock: Date?
     /// What stands before the timer in the first hour of a 24 hour day, which a timer writes without its hour.
     var lead = ""
-    var ink = Color.white, dark = Color.black
-    /// How large the number is, and whether the card is a low one, which has room for less.
-    var scale: CGFloat = 1, low = false, bare = false
+    var ink = Color.white, soft = Color.gray, dark = Color.black
+    var tall = true, bare = false, clock24 = false
+
+    private static let dates: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE d MMM"
+        return f
+    }()
 
     /// `look`: an hour of the day to show instead of now.
     /// `sample`: for the list of widgets, a fine day of nowhere in place of a forecast that is not there yet.
     init(_ w: Wishes, forecast: Forecast?, at date: Date, look: Double? = nil, tall: Bool, sample: Bool = false) {
-        let calendar = Calendar.current, own = calendar.dateComponents([.hour, .minute], from: date)
-        var day = forecast?.day(at: date)
-        if day == nil && sample {
+        let own = Calendar.current.dateComponents([.hour, .minute], from: date), own24 = Double(own.hour!) + Double(own.minute!) / 60
+        var known = forecast?.day(at: date)
+        if known == nil && sample {
             let warm: [Double] = [17, 16, 16, 15, 15, 15, 16, 17, 19, 21, 22, 23, 24, 25, 25, 24, 23, 22, 21, 20, 19, 18, 18, 17, 17]
-            day = Forecast.Day(temps: warm, codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18.5, hour: Double(own.hour!) + Double(own.minute!) / 60, number: 1)
+            known = Forecast.Day(temps: warm, codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18.5, hour: own24, number: 1)
         }
-        let h = look ?? day?.hour ?? Double(own.hour!) + Double(own.minute!) / 60
-        let d = day ?? Forecast.Day(temps: Array(repeating: 20, count: 25), codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18, hour: h, number: 0)
+        let h = min(max(look ?? known?.hour ?? own24, 0), 23.999)
+        let d = known ?? Forecast.Day(temps: Array(repeating: 20, count: 25), codes: Array(repeating: 1, count: 25), sunrise: 6, sunset: 18, hour: h, number: Int(floor(date.timeIntervalSince1970 / 86400)))
         func shown(_ celsius: Double) -> Double { w.fahrenheit ? celsius * 9 / 5 + 32 : celsius }
+        func degrees(_ v: Double) -> String { "\(Int(shown(v).rounded(.toNearestOrAwayFromZero)))\u{00b0}" }
 
         withUnsafeMutableBytes(of: &ask.temps) { p in let q = p.bindMemory(to: Double.self); for i in 0..<min(25, d.temps.count) { q[i] = shown(d.temps[i]) } }
         withUnsafeMutableBytes(of: &ask.codes) { p in let q = p.bindMemory(to: Int32.self); for i in 0..<min(25, d.codes.count) { q[i] = Int32(d.codes[i]) } }
         ask.hours = Int32(min(25, d.temps.count))
         ask.sunrise = d.sunrise; ask.sunset = d.sunset; ask.fahrenheit = w.fahrenheit ? 1 : 0
-        let scene = w.scene == .surprise ? SceneChoice.surprise(code: d.code(at: h), hour: h, sunrise: d.sunrise.isNaN ? 6 : d.sunrise, sunset: d.sunset.isNaN ? 18 : d.sunset, day: d.number) : w.scene
-        ask.look = scene.number
+        ask.look = (w.scene == .surprise ? SceneChoice.surprise(day: d.number) : w.scene).number
         ask.tint = w.colours.rawValue
-        ask.hour = min(max(h, 0), 23.999)
+        ask.hour = h
         ask.moon = pixel_moon(date.timeIntervalSince1970)
         ask.south = (w.place?.lat ?? 0) < 0 ? 1 : 0
-        ask.waiting = day == nil ? 1 : 0
+        ask.waiting = known == nil ? 1 : 0
+        ask.clock = -1; ask.clock24 = w.clock24 ? 1 : 0
 
-        low = !tall
-        scale = tall ? 1 : 0.74
-        bare = w.amount == .none
-        // The words on the left.
-        name = w.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if look != nil {
-            hello = "Looking at"
-            name = Self.hour(h, w.clock24)
-        } else {
-            hello = Self.greeting(own.hour!) + (name.isEmpty ? "" : ",")
+        self.tall = tall
+        bare = !w.words
+        clock24 = w.clock24
+        // The numbers are the phone's own time, wherever the city is; another hour goes by five minutes.
+        minutes = look == nil ? own.hour! * 60 + own.minute! : Int(h * 12 + 1e-6) * 5
+        let hour = minutes / 60, minute = minutes % 60
+        number = "\(w.clock24 ? String(format: "%02d", hour) : "\(hour % 12 == 0 ? 12 : hour % 12)"):" + String(format: "%02d", minute)
+        half = w.clock24 ? "" : hour < 12 ? "am" : "pm"
+        if look == nil {
+            clock = Self.start(date, hour: hour, clock24: w.clock24)
+            // A timer writes 7:05 where the clock says 07:05.
+            if w.clock24 { lead = hour > 9 ? "" : hour > 0 ? "0" : minute < 10 ? "00:0" : "00:" }
         }
-        // The number on the right, and the line under it.
-        let warm = Int(shown(d.temp(at: h)).rounded(.toNearestOrAwayFromZero))
-        var words = [CChar](repeating: 0, count: 80)
-        _ = pixel_words(&ask, w.clock24 ? 1 : 0, &words, 80)
-        let sky = String(cString: words)
-        if w.big == .time {
-            let hour = look.map { Int($0.rounded()) % 24 } ?? own.hour!, minute = look == nil ? own.minute! : 0
-            number = "\(w.clock24 ? hour : hour % 12 == 0 ? 12 : hour % 12):" + String(format: "%02d", minute)
-            if look == nil {
-                clock = Self.start(date, hour: hour, clock24: w.clock24)
-                if w.clock24 && hour == 0 { lead = minute < 10 ? "0:0" : "0:" }
-            }
-            line = day == nil ? "" : "\(warm)\u{00b0}  " + sky
-        } else {
-            number = day == nil ? "" : "\(warm)\u{00b0}"
-            line = day == nil ? "" : sky
-        }
-        if day == nil { line = w.place == nil ? "Choose a city" : "Waiting for the weather" }
-        if low && day != nil && w.big == .time { line = "\(warm)\u{00b0}" }
-        if w.amount == .more, tall, let place = w.place, look == nil {
-            more = place.name
-            if day != nil, let high = d.temps.prefix(24).max(), let low = d.temps.prefix(24).min() { more += "  \u{2191}\(Int(shown(high).rounded()))\u{00b0} \u{2193}\(Int(shown(low).rounded()))\u{00b0}" }
-        }
+        day = Self.dates.string(from: date)
+        city = w.place?.name ?? "Tap to choose your city"
+        if known != nil {
+            temp = degrees(d.temp(at: h))
+            let today = d.temps.prefix(24)
+            high = degrees(today.max() ?? 0); low = degrees(today.min() ?? 0)
+            var words = [CChar](repeating: 0, count: 80)
+            _ = pixel_words(&ask, w.clock24 ? 1 : 0, &words, 80)
+            line = String(cString: words).replacingOccurrences(of: " am", with: "").replacingOccurrences(of: " pm", with: "")
+            // Once it rests at another hour it says how to come back.
+            if let look { fact = look == look.rounded() ? "Tap sky to reset" : "" }
+            else if let forecast { fact = forecast.fact(at: date, fahrenheit: w.fahrenheit, clock24: w.clock24, sunset: line.hasPrefix("Sunset")) }
+            else { fact = "Sunset " + (w.clock24 ? "18:30" : "6:30") }
+        } else if w.place != nil { line = "No forecast" }
 
-        let wide = number.reduce(0) { $0 + ($1 == ":" ? 9 : $1 == "\u{00b0}" ? 15 : $1 == "-" ? 18 : 25) }
-        ask.numbersLeft = Int32(258 - Double(wide) * scale)
-        ask.numbersFoot = tall ? 80 : 66
-        ask.wordsRight = Int32(min(Int(ask.numbersLeft) - 24, max(name.count * 9, hello.count * (name.isEmpty ? 8 : 6), more.count * 5) + 24))
-        ask.wordsFoot = more.isEmpty ? 54 : 70
+        // The sun and the moon keep between the words and the clock at its widest, so that no hour makes them jump.
+        let long = d.temps.map { degrees($0).count }.max() ?? 3
+        ask.wordsRight = Int32(29 + 21 * long); ask.wordsFoot = 70
+        ask.numbersLeft = w.clock24 ? 151 : 134; ask.numbersFoot = 93
         if bare { ask.numbersLeft = 276; ask.numbersFoot = 0; ask.wordsRight = 0; ask.wordsFoot = 0 }
         ask.rows = Int32(tall ? PIXEL_TALL : 129)
-        ink = Drawing.word(3, &ask); dark = Drawing.word(0, &ask)
+        ink = Drawing.word(3, &ask); soft = Drawing.word(2, &ask); dark = Drawing.word(0, &ask)
     }
 
     /// The hour of the day where the city is.
@@ -90,15 +93,6 @@ final class CardPlan {
         if let day = forecast?.day(at: date) { return day.hour }
         let own = Calendar.current.dateComponents([.hour, .minute], from: date)
         return Double(own.hour!) + Double(own.minute!) / 60
-    }
-
-    static func greeting(_ hour: Int) -> String {
-        switch hour { case 5..<12: return "Good morning"; case 12..<17: return "Good afternoon"; case 17..<22: return "Good evening"; default: return "Good night" }
-    }
-    static func hour(_ h: Double, _ clock24: Bool) -> String {
-        let n = Int(h.rounded()) % 24
-        if clock24 { return String(format: "%02d:00", n) }
-        return n == 0 ? "Midnight" : n == 12 ? "Noon" : n < 12 ? "\(n) am" : "\(n - 12) pm"
     }
     /// A timer that began then reads as the time of day.
     static func start(_ date: Date, hour: Int, clock24: Bool) -> Date {
@@ -140,71 +134,119 @@ struct Drawing {
     }
 }
 
-/// The words over the picture. Lengths are in its cells, which are `cell` points wide.
+private let face = "HedvigLettersSans-Regular"
+
+/// The words over the picture, where the Android widget has them. Lengths are in its cells, which are `cell` points wide.
 struct Words: View {
     let plan: CardPlan
     let cell: CGFloat
-    /// Whether the clock has to run by itself, as in a widget.
-    var alone = true
 
     var body: some View {
-        let left = CGFloat(plan.low ? 18 : 20), room = CGFloat(plan.ask.numbersLeft) - 26
         ZStack(alignment: .topLeading) {
             Color.clear
-            if !plan.bare { words(left, room) }
+            if !plan.bare { left; right }
+            if plan.tall && !plan.bare { hours }
         }
         .environment(\.locale, Locale(identifier: "en_US"))
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func words(_ left: CGFloat, _ room: CGFloat) -> some View {
-            if plan.name.isEmpty {
-                text(plan.hello, plan.low ? 11.5 : 14, room).at(left, plan.low ? 27 : 34, cell)
-            } else if plan.low {
-                text(plan.hello, 9.5, room).at(left, 24, cell)
-                text(plan.name, 13.5, room).at(left, 38.5, cell)
-            } else {
-                text(plan.hello, 11.5, room).at(left, 28, cell)
-                text(plan.name, 18, room).at(left, 47.5, cell)
-            }
-            if !plan.more.isEmpty { text(plan.more, 10.5, 150).at(left, 63, cell) }
-            text(plan.line, 11.5, 236, .trailing).at(20, plan.low ? 60 : 76, cell)
-            // A hard shadow under the numbers, as in the picture's print.
-            number.foregroundStyle(plan.dark).offset(x: 2 * cell, y: 2 * cell)
-            number.foregroundStyle(plan.ink)
+    /// The temperature, with the day's range beside it, what the sky does, and where.
+    @ViewBuilder private var left: some View {
+        let digits = plan.clock24 || plan.number.count > 4 ? 4 : 3, begins = (plan.clock24 ? 256 : 239) - CGFloat(digits * 25 + 5), room = begins - 26
+        let y: CGFloat = plan.temp.isEmpty ? 18 : 45
+        if !plan.temp.isEmpty {
+            let beside = 20 + Self.wide(plan.temp, 27) + 5
+            text(plan.temp, 27, 20, 18, room)
+            Arrow(up: true).at(beside, 18.6, cell, plan)
+            text(plan.high, 10.5, beside + 7.5, 18, 32)
+            Arrow(up: false).at(beside, 30.6, cell, plan)
+            text(plan.low, 10.5, beside + 7.5, 30, 32)
+        }
+        if !plan.line.isEmpty { text(plan.line, 11.5, 20, y, room) }
+        text(plan.city, 11.5, 20, plan.line.isEmpty ? y : y + 14, room)
+    }
+    /// Under the clock.
+    @ViewBuilder private var right: some View {
+        if !plan.half.isEmpty { text(plan.half, 10.5, 226, 59 - 0.72 * 10.5, 30, .trailing) }
+        text(plan.day, 11.5, 116, 67, 140, .trailing)
+        if !plan.fact.isEmpty { text(plan.fact, 11.5, 116, 81, 140, .trailing) }
+    }
+    /// Under their bars.
+    private var hours: some View {
+        ForEach([0, 6, 12, 18], id: \.self) { h in
+            let s = h == 0 && !plan.clock24 ? "12 am" : Facts.hour(Double(h), plan.clock24), w = Self.wide(s, 9.5)
+            text(s, 9.5, max(20, CGFloat(pixel_cell(Double(h))) - w / 2), 271, w + 4, .leading, plan.soft)
+        }
     }
 
-    private func text(_ s: String, _ size: CGFloat, _ room: CGFloat, _ side: Alignment = .leading) -> some View {
+    static func wide(_ s: String, _ size: CGFloat) -> CGFloat {
+        guard let f = UIFont(name: face, size: 100) else { return CGFloat(s.count) * size * 0.55 }
+        return (s as NSString).size(withAttributes: [.font: f]).width * size / 100
+    }
+    /// `y` is the top of the capitals.
+    private func text(_ s: String, _ size: CGFloat, _ x: CGFloat, _ y: CGFloat, _ room: CGFloat, _ side: Alignment = .leading, _ ink: Color? = nil) -> some View {
         Text(s)
-            .font(.custom("HedvigLettersSans-Regular", fixedSize: size * cell))
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .foregroundStyle(plan.ink)
+            .font(.custom(face, fixedSize: size * cell))
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .foregroundStyle(ink ?? plan.ink)
             .shadow(color: plan.dark, radius: 1.6 * cell).shadow(color: plan.dark.opacity(0.8), radius: 2.6 * cell)
             .frame(width: room * cell, alignment: side)
             .fixedSize(horizontal: false, vertical: true)
+            .alignmentGuide(.top) { $0[.firstTextBaseline] - (y + 0.72 * size) * cell }
+            .offset(x: x * cell)
     }
-    /// The clock runs by itself, as a timer. Its seconds, a colon and two digits or 59 cells, lie beyond the edge, and the font leaves them blank.
+}
+
+/// A small arrow of square cells, like the picture.
+private struct Arrow: Shape {
+    let up: Bool
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let c = r.width / 5
+        for i in 0..<6 {
+            let q = up ? i : 5 - i, half = CGFloat(q < 3 ? q : 0)
+            p.addRect(CGRect(x: (2 - half) * c, y: CGFloat(i) * c, width: (1 + 2 * half) * c, height: c * 1.02))
+        }
+        return p
+    }
+    func at(_ x: CGFloat, _ y: CGFloat, _ cell: CGFloat, _ plan: CardPlan) -> some View {
+        fill(plan.ink).frame(width: 5 * cell, height: 6 * cell).shadow(color: plan.dark, radius: 1.2 * cell).offset(x: x * cell, y: y * cell)
+    }
+}
+
+/// The big clock.
+struct Clock: View {
+    let plan: CardPlan
+    let cell: CGFloat
+    /// Whether it has to run by itself, as in a widget.
+    var alone = true
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if !plan.bare {
+                // A hard shadow under the numbers, as in the picture's print.
+                number.foregroundStyle(plan.dark).offset(x: 2 * cell, y: 2 * cell)
+                number.foregroundStyle(plan.ink)
+            }
+        }
+        .environment(\.locale, Locale(identifier: "en_US"))
+    }
+    /// It runs as a timer. The timer's seconds, a colon and two digits or 59 cells, lie beyond the edge, and the font leaves them blank.
     @ViewBuilder private var number: some View {
-        let unit = cell * plan.scale
-        let font = Font.custom("PixelNumbers-Regular", fixedSize: 50 * unit)
+        let font = Font.custom("PixelNumbers-Regular", fixedSize: 50 * cell)
         Group {
             if alone, let clock = plan.clock {
                 (Text(plan.lead) + Text(clock, style: .timer)).font(font).lineLimit(1).multilineTextAlignment(.trailing)
-                    .frame(width: 300 * unit, height: 41 * unit, alignment: .trailing)
-                    .offset(x: 59 * unit)
+                    .frame(width: 300 * cell, height: 41 * cell, alignment: .trailing)
+                    .offset(x: 59 * cell)
             } else {
                 Text(plan.number).font(font).lineLimit(1).fixedSize()
             }
         }
-        .frame(width: 170 * unit, height: 41 * unit, alignment: .trailing)
+        .frame(width: 170 * cell, height: 41 * cell, alignment: .trailing)
         .clipped()
-        .offset(x: 260 * cell - 170 * unit, y: 18 * cell)
-    }
-}
-
-private extension View {
-    /// With its baseline at `y`.
-    func at(_ x: CGFloat, _ y: CGFloat, _ cell: CGFloat) -> some View {
-        alignmentGuide(.top) { $0[.firstTextBaseline] - y * cell }.offset(x: x * cell)
+        .offset(x: ((plan.clock24 ? 260 : 243) - 170) * cell, y: 18 * cell)
     }
 }

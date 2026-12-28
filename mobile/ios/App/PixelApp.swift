@@ -22,7 +22,7 @@ final class Keeper: ObservableObject {
         Shelf.wishes = wishes
         arrived = false
         if wishes.place != old.place { forecast = wishes.place.flatMap { Forecast.kept(for: $0) }; Task { await refresh() } }
-        // Not with every letter of a name.
+        // Once, when several things are changed in a row.
         later?.cancel()
         later = Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.8))
@@ -43,7 +43,6 @@ struct Home: View {
     @StateObject private var keeper = Keeper()
     @Environment(\.scenePhase) private var phase
     @State private var searching = false
-    @FocusState private var naming: Bool
 
     var body: some View {
         let plan = CardPlan(keeper.wishes, forecast: keeper.forecast, at: Date(), tall: true)
@@ -80,20 +79,13 @@ struct Home: View {
                     }
                 }
             }
-            part("Yours") {
+            part("Settings") {
                 VStack(spacing: 0) {
-                    row("Name") {
-                        TextField("", text: $keeper.wishes.name, prompt: Text("Your name").foregroundColor(plan.ink.opacity(0.4)))
-                            .multilineTextAlignment(.trailing).textContentType(.givenName).submitLabel(.done).focused($naming).accessibilityIdentifier("name")
-                    }
-                    line(plan)
                     Button { searching = true } label: {
                         row("City") { Text(keeper.wishes.place?.name ?? "Choose").opacity(keeper.wishes.place == nil ? 0.5 : 1) }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("city")
                     line(plan)
-                    row("Words") { pick($keeper.wishes.amount, [("None", .none), ("Few", .few), ("More", .more)]) }
-                    line(plan)
-                    row("Big number") { pick($keeper.wishes.big, [("Time", .time), ("Weather", .temperature)]) }
+                    row("Words") { pick($keeper.wishes.words, [("Show", true), ("Picture only", false)]) }
                     line(plan)
                     row("Clock") { pick($keeper.wishes.clock24, [("12 h", false), ("24 h", true)]) }
                     line(plan)
@@ -106,7 +98,7 @@ struct Home: View {
                 Text(keeper.arrived ? "Your widget has these settings." : "If the widget does not follow what you choose here, set it with Edit Widget.")
                     .font(.hedvig(14)).opacity(0.75).accessibilityIdentifier("state")
             }
-            Text("Your name stays on this phone. Weather by Open-Meteo.com (CC BY 4.0). Scene after chatcn (chatcn.dev).").font(.hedvig(12)).opacity(0.5)
+            Text("Weather by Open-Meteo.com (CC BY 4.0). Scene after chatcn (chatcn.dev).").font(.hedvig(12)).opacity(0.5)
         }
         .font(.hedvig(16))
     }
@@ -156,18 +148,24 @@ struct LiveCard: View {
                 if let image = picture(plan, now) {
                     Image(decorative: image, scale: 1).interpolation(.none).resizable()
                 }
-                Words(plan: plan, cell: cell, alone: false)
+                Clock(plan: plan, cell: cell, alone: false)
+                Words(plan: plan, cell: cell)
             }
         }
         .frame(width: wide, height: 284 * cell)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 4)
-            .onChanged { hand.drag(to: pixel_hour(Double($0.location.x / cell))) }
-            .onEnded { _ in hand.release() })
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { if hand.dragging || hypot($0.translation.width, $0.translation.height) > 4 { hand.drag(to: pixel_hour(Double($0.location.x / cell))) } }
+            .onEnded {
+                if hand.dragging { hand.release() }
+                // A touch on the bars goes to that hour, one on the picture back to now.
+                else if $0.location.y / cell > 212 { hand.go(to: pixel_hour(Double($0.location.x / cell)).rounded()) }
+                else { hand.home() }
+            })
         .sensoryFeedback(.selection, trigger: hand.felt)
         .accessibilityIdentifier("card")
-        .accessibilityLabel("The card. Drag to look through the day.")
+        .accessibilityLabel("The card. Drag, or touch an hour, to look through the day.")
     }
     private func hour(_ now: Date) -> Double { min(CardPlan.now(forecast, now), 23.999) }
     private func picture(_ plan: CardPlan, _ now: Date) -> CGImage? {
@@ -182,15 +180,25 @@ struct LiveCard: View {
 @MainActor
 final class Hand: ObservableObject {
     @Published private(set) var felt = 0
+    private(set) var dragging = false
     private var target: Double?
+    /// Whether it goes there by itself, slowly enough to watch the sky change.
+    private var slow = false
     private var at = 0.0, speed = 0.0, last: Date?, freed: Date?
 
     func drag(to h: Double) {
         target = min(h, 23.6)
-        freed = nil
+        freed = nil; dragging = true; slow = false
         if Int(h.rounded()) != felt { felt = Int(h.rounded()) }
     }
-    func release() { freed = Date() }
+    func release() { freed = Date(); dragging = false }
+    func go(to h: Double) {
+        target = min(h, 23)
+        // It stays for a while once it is there.
+        freed = Date() + 5; slow = true
+        felt = Int(h)
+    }
+    func home() { if target != nil { freed = .distantPast; slow = true } }
 
     /// The hour to show, or nil for now.
     func step(_ now: Date, _ live: Double) -> Double? {
@@ -199,12 +207,14 @@ final class Hand: ObservableObject {
         var dt = min(0.1, max(0, now.timeIntervalSince(last ?? now)))
         last = now
         while dt > 0 {
-            let d = min(dt, 1 / 240.0), k = home ? 30.0 : 160.0
+            let d = min(dt, 1 / 240.0), k = slow ? 11.0 : home ? 30.0 : 160.0
             speed += (-k * (at - to) - 2 * k.squareRoot() * speed) * d
             at += speed * d
             dt -= d
         }
         if home && abs(at - live) < 0.02 { target = nil; freed = nil; return nil }
+        // At rest it is the hour itself.
+        if !home && !dragging && abs(at - aim) < 0.01 && abs(speed) < 0.05 { return aim }
         return min(max(at, 0), 23.999)
     }
 }
@@ -236,8 +246,10 @@ struct ScenePicker: View {
         .task {
             for s in SceneChoice.allCases {
                 var w = Wishes()
-                w.scene = s; w.amount = .none
-                var ask = CardPlan(w, forecast: nil, at: Date(), look: s == .surprise ? 19 : s == .weather ? 10 : s == .blossoms ? 13 : 9, tall: true).ask
+                w.scene = s; w.words = false
+                // Each at the hour that suits it.
+                let hours: [SceneChoice: Double] = [.surprise: 17.6, .weather: 10, .hills: 7, .blossoms: 13, .lanterns: 19.6, .aurora: 22, .beach: 17.4, .fireflies: 20.6]
+                var ask = CardPlan(w, forecast: nil, at: Date(), look: hours[s] ?? 12, tall: true).ask
                 if s == .surprise { ask.look = 0; ask.tint = 2 }
                 ask.rows = Int32(PIXEL_LAND)
                 small[s] = Drawing(&ask, seconds: 1).image?.cropping(to: CGRect(x: 0, y: 20, width: 276, height: 196))

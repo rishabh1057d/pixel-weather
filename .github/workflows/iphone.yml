@@ -43,6 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: command -v xcodegen || brew install xcodegen; xcodegen generate
+      - name: The line of what matters now
+        run: mkdir -p build; swiftc -parse-as-library Shared/Facts.swift tools/FactsTest.swift -o build/facts && build/facts
       - name: Build for a phone
         run: |
           xcodebuild -project PixelWeather.xcodeproj -scheme PixelWeather -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/phone CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E 'error:|warning: unre' build.log | sort -u | head -60; tail -5 build.log; exit 1; }
@@ -50,7 +52,7 @@ jobs:
           mkdir -p build/Payload
           cp -R build/phone/Build/Products/Release-iphoneos/PixelWeather.app build/Payload/
           a=build/Payload/PixelWeather.app; w=$a/PlugIns/PixelWidget.appex
-          for f in PixelBlinds PixelNumbers HedvigLettersSans-Regular; do test -f $a/$f.ttf; test -f $w/$f.ttf; done
+          for f in PixelBlinds PixelOnce PixelUntil PixelNumbers HedvigLettersSans-Regular; do test -f $a/$f.ttf; test -f $w/$f.ttf; done
           (cd build && zip -qry PixelWeather-plain.ipa Payload)
           # What the app asks of a phone travels in its signature, for the program that signs it anew.
           codesign -f -s - --entitlements App/App.entitlements $w

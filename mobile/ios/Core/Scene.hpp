@@ -342,8 +342,10 @@ struct Day
     static bool StaysDown(double sunrise, double sunset) { return sunset == sunrise; }
     static bool StaysUp(double sunrise, double sunset) { return sunset - sunrise >= 24; }
 
-    Day(Arr<HourEntry> hourly, double sunriseAt, double sunsetAt, bool fahrenheit)
+    Arr<Stop> clear;
+    Day(Arr<HourEntry> hourly, double sunriseAt, double sunsetAt, bool fahrenheit, Arr<Stop> own = ClearDay)
     {
+        clear = own;
         Hours = hourly;
         Last = hourly.Length - 1;
         Bars = Math::Min(24, hourly.Length);
@@ -485,8 +487,8 @@ struct Day
     Arr<Stop> CreateStops()
     {
         List<Stop> all = List<Stop>();
-        if (dark) { all.Add(ClearDay[0]); all.Add(ClearDay[ClearDay.Length - 1]); }
-        else for (Stop c : ClearDay)
+        if (dark) { all.Add(clear[0]); all.Add(clear[clear.Length - 1]); }
+        else for (Stop c : clear)
         {
             double h = Clock(c.H), H = Solar(h);
             // No pink sky under a storm.
@@ -978,8 +980,8 @@ struct Scene
     double Sink = 0;
     /// Without a cottage there is no smoke and no boat.
     bool Lonely = false;
-    /// Leaves the night to other lights.
-    bool Moonless = false;
+    /// How much snow lies on the land at least.
+    double White = 0;
     std::function<void()> OnInk;
     /// The gap between the words and the numbers, and how far down each goes, in units: up there the sun and the moon keep to it.
     double GapLeft = 0, GapRight = 0, WordsFoot = 0, NumbersFoot = 0;
@@ -992,6 +994,9 @@ struct Scene
         if (b.X > right) b.X = M::Lerp(b.X, right, 1 - M::Smooth(NumbersFoot, NumbersFoot + 8, b.Y - 9));
         return b;
     }
+    /// How much deeper the sun goes where no land hides it, so that it has set at sunset.
+    double Dip = 0;
+    Body SunAt(double H) const { Body b = Lower(Light::SunAt(H)); b.Y += Dip * Math::Max(0, b.Y - 40); return b; }
 
     Scene(Maker land = nullptr, Maker trees = nullptr, Maker shore = nullptr)
     {
@@ -1061,8 +1066,7 @@ struct Scene
         double top = P.Tone[0], horizon = P.Tone[1], mistTone = P.Tone[9], glitter = P.Tone[10];
         Levels lv = day.LevelsAt(h);
         double sto = lv.Storm, rain = lv.Rain, snow = lv.Snow, wind = lv.Wind, fog = lv.Fog;
-        Body sun = Snap(Lower(Light::SunAt(H))), moon = Lower(Light::MoonAt(H));
-        if (Moonless) moon.Up = false;
+        Body sun = Snap(SunAt(H)), moon = Lower(Light::MoonAt(H));
         // The higher it stands, the more it leans, to pass between the words and the numbers.
         if (MoonX > 0)
         {
@@ -1079,7 +1083,7 @@ struct Scene
         double daylight = 1 - night;
         double lit = daylight * (1 - sto * 0.85) * (1 - murk * 0.7);
         double skyOn = (1 - sto) * (1 - murk * 0.8);
-        double settled = day.Settled(h);
+        double settled = Math::Max(White, day.Settled(h));
         const double moonR = 7.45;
 
         // Rain falls between two steps of everything else: then only the rain is new.

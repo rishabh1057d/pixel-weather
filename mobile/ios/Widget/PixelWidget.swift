@@ -5,21 +5,16 @@ import WidgetKit
 
 // ---- what can be set by holding the widget ----
 enum SceneOption: String, AppEnum {
-    case app, surprise, weather, blossoms, lanterns, aurora, beach, fireflies
+    case app, surprise, weather, hills, blossoms, lanterns, aurora, beach, fireflies
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Scene"
     static var caseDisplayRepresentations: [SceneOption: DisplayRepresentation] = [
-        .app: "As in the app", .surprise: "Surprise me", .weather: "The weather", .blossoms: "Blossoms", .lanterns: "Lanterns",
-        .aurora: "Northern lights", .beach: "Beach sunset", .fireflies: "Fireflies"]
-}
-enum BigOption: String, AppEnum {
-    case app, time, temperature
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Big number"
-    static var caseDisplayRepresentations: [BigOption: DisplayRepresentation] = [.app: "As in the app", .time: "Time", .temperature: "Temperature"]
+        .app: "As in the app", .surprise: "Surprise me", .weather: "The weather", .hills: "Misty hills", .blossoms: "Blossoms", .lanterns: "Lanterns",
+        .aurora: "Northern lights", .beach: "Beach", .fireflies: "Fireflies"]
 }
 enum WordsOption: String, AppEnum {
-    case app, none, few, more
+    case app, show, none
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Words"
-    static var caseDisplayRepresentations: [WordsOption: DisplayRepresentation] = [.app: "As in the app", .none: "Picture only", .few: "A few", .more: "More"]
+    static var caseDisplayRepresentations: [WordsOption: DisplayRepresentation] = [.app: "As in the app", .show: "Show", .none: "Picture only"]
 }
 enum ClockOption: String, AppEnum {
     case app, twelve, twentyFour
@@ -60,10 +55,8 @@ struct CityQuery: EntityStringQuery {
 struct CardSettings: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Pixel Weather"
     static var description = IntentDescription("Leave a field as it is to follow the app.")
-    @Parameter(title: "Name") var name: String?
     @Parameter(title: "City") var city: CityEntity?
     @Parameter(title: "Scene", default: .app) var scene: SceneOption
-    @Parameter(title: "Big number", default: .app) var big: BigOption
     @Parameter(title: "Words", default: .app) var words: WordsOption
     @Parameter(title: "Clock", default: .app) var clock: ClockOption
     @Parameter(title: "Temperature in", default: .app) var unit: UnitOption
@@ -71,11 +64,9 @@ struct CardSettings: WidgetConfigurationIntent {
     /// The app's wishes, with what is set here laid over them.
     var wishes: Wishes {
         var w = Shelf.wishes ?? Wishes()
-        if let name, !name.isEmpty { w.name = name }
         if let city { w.place = city.place }
         if let s = SceneChoice(rawValue: scene.rawValue) { w.scene = s }
-        if let b = Big(rawValue: big.rawValue) { w.big = b }
-        if let a = Amount(rawValue: words.rawValue) { w.amount = a }
+        if words != .app { w.words = words == .show }
         if clock != .app { w.clock24 = clock == .twentyFour }
         if unit != .app { w.fahrenheit = unit == .fahrenheit }
         return w
@@ -85,7 +76,11 @@ struct CardSettings: WidgetConfigurationIntent {
 // ---- touching the hours ----
 /// An hour that was touched, shown for a little while. It is the widget's own and need not reach the app.
 struct Look: Codable {
-    let hour: Double
+    /// Nil for now, when it goes back.
+    let hour: Double?
+    /// Where it comes from; nil for now.
+    let from: Double?
+    let touched: Date
     let until: Date
     private static let key = "look"
     static var current: Look? {
@@ -101,7 +96,8 @@ struct LookAtHour: AppIntent {
     init(_ h: Int) { hour = h }
     func perform() async throws -> some IntentResult {
         // A negative one is now.
-        Look.current = hour < 0 ? nil : Look(hour: Double(hour), until: Date() + 25)
+        let before = Look.current?.hour, now = Date()
+        Look.current = Look(hour: hour < 0 ? nil : Double(hour), from: before, touched: now, until: now + (hour < 0 ? 5 : 25))
         return .result()
     }
 }
@@ -114,16 +110,24 @@ struct Moment: TimelineEntry {
     let rate: Int
     let tall: Bool
     let looking: Bool
+    /// The way here from another hour, and when it starts.
+    var glide: [UIImage] = []
+    var begins = Date.distantPast
 }
 
 struct Moments: AppIntentTimelineProvider {
-    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate asked: Int, sample: Bool = false) -> Moment {
+    private func moment(_ w: Wishes, _ f: Forecast?, _ at: Date, _ tall: Bool, look: Double? = nil, rate asked: Int, sample: Bool = false, from: CardPlan? = nil) -> Moment {
         let plan = CardPlan(w, forecast: f, at: at, look: look, tall: tall, sample: sample)
         // A still picture is better than a widget that the phone stops for the memory it takes.
         let left = os_proc_available_memory(), rate = left > 0 && left < 5 << 20 ? 0 : asked
         defer { pixel_rest() }
         let pictures = rate > 0 ? MovingPicture.draw(plan, rate: rate) : Self.still(plan)
-        return Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
+        var o = Moment(date: at, plan: plan, pictures: pictures, rate: max(rate, 1), tall: tall, looking: look != nil)
+        if let from, rate > 0, abs(from.ask.hour - plan.ask.hour) > 0.05 {
+            o.glide = Glide.draw(plan, from: from.ask.hour, to: plan.ask.hour, since: from.minutes, till: plan.minutes)
+            o.begins = at + 0.3
+        }
+        return o
     }
     private static func still(_ plan: CardPlan) -> [UIImage] {
         var ask = plan.ask
@@ -146,15 +150,21 @@ struct Moments: AppIntentTimelineProvider {
         }
         let now = Date()
         var o: [Moment] = []
-        if let look {
-            o = [moment(w, f, now, tall, look: look.hour, rate: 4), moment(w, f, look.until, tall, rate: 8)]
+        // Only a touch of just now is a reason to glide.
+        let there = look.flatMap { now.timeIntervalSince($0.touched) < 8 ? CardPlan(w, forecast: f, at: now, look: $0.from, tall: tall) : nil }
+        if let look, let hour = look.hour {
+            let first = moment(w, f, now, tall, look: hour, rate: 4, from: there)
+            o = [first, moment(w, f, look.until, tall, rate: 8, from: first.plan)]
         } else {
-            o = Self.times(from: now).enumerated().map { moment(w, f, $1, tall, rate: $0 < 2 ? 8 : 4) }
+            let times = Self.times(from: now).prefix(there == nil ? 9 : 3)
+            o = times.enumerated().map { moment(w, f, $1, tall, rate: $0 < (there == nil ? 2 : 1) ? 8 : 4, from: $0 == 0 ? there : nil) }
         }
+        // It starts when the phone has had a moment to put this up.
+        if !o[0].glide.isEmpty { o[0].begins = Date() + 0.6 }
         let minutes: Double = look != nil ? 20 : f == nil ? 15 : 45
         let next: Date = now.addingTimeInterval(minutes * 60)
         var count = 0
-        for m in o { count += m.pictures.count }
+        for m in o { count += m.pictures.count + m.glide.count }
         let took = Int(Date().timeIntervalSince(began) * 1000)
         let note = "PixelWidget: \(o.count) moments, \(count) pictures in \(took) ms, \(before) MB before, \(Self.memory()) MB after, \(os_proc_available_memory() >> 20) MB left"
         Logger().notice("\(note, privacy: .public)")
@@ -163,8 +173,8 @@ struct Moments: AppIntentTimelineProvider {
     /// Now, the times after it, and those at which the running clock has to begin anew.
     static func times(from now: Date) -> [Date] {
         let midnight = Calendar.current.startOfDay(for: now), end = now.addingTimeInterval(7200)
-        // In hours: the clock's own turns, and those of the greeting.
-        let turns: [Double] = [0, 1.0 / 6, 1, 5, 12, 13, 17, 22, 24, 24 + 1.0 / 6, 25]
+        // In hours: the clock's own turns.
+        let turns: [Double] = [0, 1.0 / 6, 1, 10, 12, 13, 24, 24 + 1.0 / 6, 25]
         var o: [Date] = turns.map { midnight.addingTimeInterval($0 * 3600) }.filter { $0 > now && $0 < end }
         // The light has moved a little after half an hour. A turn close by will do for that.
         for minutes in [30.0, 60.0, 120.0] {
@@ -189,15 +199,23 @@ struct CardView: View {
         GeometryReader { g in
             // The picture fills the card; what is over goes evenly from both sides.
             let rows = CGFloat(moment.plan.ask.rows), cell = max(g.size.width / 276, g.size.height / rows)
-            let across = 276 * cell, down = rows * cell
+            let across = 276 * cell, down = rows * cell, size = CGSize(width: across, height: down)
+            let start = moment.glide.isEmpty ? MovingPicture.start(before: moment.date) : MovingPicture.start(beginning: moment.begins + Glide.lasts)
             ZStack(alignment: .topLeading) {
-                MovingPicture(pictures: moment.pictures, rate: moment.rate, start: MovingPicture.start(before: moment.date), size: CGSize(width: across, height: down))
+                MovingPicture(pictures: moment.pictures, rate: moment.rate, start: start, size: size)
+                Clock(plan: moment.plan, cell: cell)
+                if !moment.glide.isEmpty { Glide(pictures: moment.glide, begins: moment.begins, size: size) }
                 Words(plan: moment.plan, cell: cell)
                 if moment.tall { Hours(looking: moment.looking, cell: cell) }
             }
             .frame(width: across, height: down)
             .offset(x: (g.size.width - across) / 2, y: (g.size.height - down) / 2)
+            // The phone would fade from one moment to the next, over the glide.
+            .id(moment.date)
+            .transition(.identity)
         }
+        .contentTransition(.identity)
+        .transaction { $0.animation = nil }
         .containerBackground(moment.plan.dark, for: .widget)
     }
 }
@@ -216,7 +234,7 @@ struct Hours: View {
                 Color.clear.frame(width: (CGFloat(pixel_cell(0)) - 5) * cell)
                 ForEach(0..<24, id: \.self) { h in
                     Button(intent: LookAtHour(h)) { Color.white.opacity(0.001) }
-                        .buttonStyle(.plain).frame(width: 10 * cell).accessibilityLabel(CardPlan.hour(Double(h), false))
+                        .buttonStyle(.plain).frame(width: 10 * cell).accessibilityLabel(Facts.hour(Double(h), false))
                 }
                 Color.clear
             }

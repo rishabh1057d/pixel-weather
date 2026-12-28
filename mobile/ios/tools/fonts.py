@@ -36,6 +36,14 @@ def build(name, order, cmap, glyf, widths, ascent, rules=None):
 
 build('PixelBlinds', order, names, {n: glyph(n in ('zero', 'five')) for n in order}, {n: EM for n in order}, EM)
 
+# Two more, for what happens once. A timer that began an hour before reads 59:59 and then 1:00:00. With PixelOnce its last digit is
+# empty until there is an hour, and full from then on; with PixelUntil it is the other way round.
+for name, early in (('PixelOnce', False), ('PixelUntil', True)):
+    all_ = order + ['late']
+    rule = '@D = [%s];\nlookup LATE { %s } LATE;\nfeature calt { sub @D colon @D @D colon @D @D\' lookup LATE; } calt;' % (' '.join(order[1:11]), ' '.join('sub %s by late;' % n for n in order[1:11]))
+    # Only the last place is looked at, so the others may be full as well.
+    build(name, all_, names, {n: glyph(early if n in order[1:11] else n == 'late' and not early) for n in all_}, {n: EM for n in all_}, EM, rule)
+
 # ---- the numbers ----
 CELL, STEP, PEN, TALL, WIDE, GAP = 20, 4, 5, 41, 21, 4
 
@@ -127,3 +135,37 @@ marks = dict(names)
 marks.update({ord('\u00b0'): 'degree', ord('-'): 'minus', 0x2212: 'minus'})
 # The first one stands for characters that a font lacks.
 build('PixelNumbers', sorted(shapes, key=lambda n: n != '.notdef'), marks, {n: outline(c) if c else TTGlyphPen(None).glyph() for n, c in shapes.items()}, wide, TALL * CELL, RULES)
+
+# The same digits as cells, for pictures in which the clock runs quickly from one hour to another.
+rows = ['{ ' + ', '.join('0x%06x' % sum(1 << x for x in range(WIDE) if (x, y) in stamp(b)) for y in range(TALL)) + ' }' for b in BONES]
+open(os.path.join(os.path.dirname(__file__), '..', 'Core', 'Numbers.hpp'), 'w', encoding='utf8', newline='\n').write('''// Made by tools/fonts.py: the digits of the big clock as cells, a bit for each.
+#pragma once
+#include "Overlay.hpp"
+
+namespace pixel {
+struct Numbers
+{
+    static constexpr int W = %d, H = %d, GAP = %d, PEN = %d, TOP = 18, DROP = 2;
+    static constexpr uint32_t Digits[10][H] = {
+        %s };
+    static int Right(bool clock24) { return clock24 ? 256 : 239; }
+    static void Put(Arr<byte> idx, int x, int y, int k) { if (x >= 0 && x < Scene::CW && y >= 0 && y < Scene::SH) idx[y * Scene::CW + x] = (byte)k; }
+    /// `top` is the first row that is seen.
+    static void Draw(Arr<byte> idx, int top, int hour, int minute, bool clock24)
+    {
+        int hh = clock24 ? hour : hour %% 12 == 0 ? 12 : hour %% 12;
+        bool two = clock24 || hh > 9;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            int off = pass == 0 ? DROP : 0, x = Right(clock24) - ((two ? 4 : 3) * (W + GAP) + PEN) + off, y = top + TOP + off;
+            auto digit = [&](int n) { for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) if (Digits[n][j] >> i & 1) Put(idx, x + i, y + j, pass * 3); x += W + GAP; };
+            if (two) digit(hh / 10);
+            digit(hh %% 10);
+            for (int j = 0; j < PEN; j++) for (int i = 0; i < PEN; i++) { Put(idx, x + i, y + 11 + j, pass * 3); Put(idx, x + i, y + 26 + j, pass * 3); }
+            x += PEN + GAP;
+            digit(minute / 10); digit(minute %% 10);
+        }
+    }
+};
+}
+''' % (WIDE, TALL, GAP, PEN, ',\n        '.join(rows)))
