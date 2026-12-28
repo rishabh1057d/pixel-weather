@@ -252,11 +252,12 @@ struct CitySearch: View {
             List {
                 ForEach(found, id: \.self) { p in
                     Button { take(p); dismiss() } label: {
-                        VStack(alignment: .leading, spacing: 2) { Text(p.name); Text(p.region).font(.footnote).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: 2) { Text(p.name).foregroundStyle(Color.primary); Text(p.region).font(.footnote).foregroundStyle(.secondary) }
                     }
                 }
                 if found.isEmpty { Text(note).foregroundStyle(.secondary) }
             }
+            .tint(.primary)
             .navigationTitle("City").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "City")

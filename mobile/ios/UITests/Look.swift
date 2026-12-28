@@ -43,10 +43,19 @@ final class AppLook: Look {
             shot("app-drag-\(i)")
         }
         rest(6); shot("app-back-to-now")
+        // Back up to the scenes, and along their row.
+        let any = app.buttons["scene-surprise"], width = app.frame.width
+        for _ in 0..<5 where !any.exists || any.frame.minY < card.frame.maxY {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        }
         for s in ["weather", "blossoms", "lanterns", "aurora", "beach", "fireflies"] {
             let b = app.buttons["scene-" + s]
-            for _ in 0..<6 where !b.isHittable { app.scrollViews.firstMatch.swipeDown(); app.scrollViews.element(boundBy: 1).swipeLeft(velocity: .slow) }
-            if b.isHittable { b.tap(); rest(1.2); shot("app-scene-" + s) } else { XCTFail("no scene " + s) }
+            for _ in 0..<6 where !b.exists || b.frame.midX > width - 40 {
+                let y = any.exists ? any.frame.midY : app.buttons["scene-blossoms"].frame.midY
+                let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width * 0.8, dy: y))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -width * 0.4, dy: 0)))
+            }
+            b.tap(); rest(1.5); shot("app-scene-" + s)
         }
     }
 }
@@ -59,20 +68,27 @@ final class WidgetLook: Look {
         if edit.waitForExistence(timeout: 4) { edit.tap() }
         let more = home.buttons["Add Widget"].exists ? home.buttons["Add Widget"] : home.buttons["Add Widget\u{2026}"]
         if more.waitForExistence(timeout: 4) { more.tap() }
-        let search = home.searchFields.firstMatch
-        XCTAssert(search.waitForExistence(timeout: 10))
+        // The App Library, on a page nearby, has a search field too.
+        let search = home.searchFields.matching(NSPredicate(format: "placeholderValue CONTAINS 'Widget'")).firstMatch
+        guard search.waitForExistence(timeout: 10) else { shot("no-search"); print(home.debugDescription); return XCTFail("no search") }
         search.tap()
         // The keyboard explains itself once.
         let go = home.buttons["Continue"].firstMatch
-        if go.waitForExistence(timeout: 4) { go.tap(); rest(1) }
-        search.tap(); search.typeText("Pixel")
-        rest(2)
-        let row = home.staticTexts["Pixel Weather"].firstMatch
-        if row.waitForExistence(timeout: 8) { row.tap() } else { shot("no-row"); print(home.debugDescription) }
-        rest(3); shot("gallery-medium")
-        if large { home.swipeLeft(); rest(2); shot("gallery-large") }
-        let add = home.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widget'")).firstMatch
-        if add.waitForExistence(timeout: 5) { add.tap() } else { shot("no-add"); print(home.debugDescription) }
+        if go.waitForExistence(timeout: 3) { go.tap(); rest(1) }
+        search.typeText("Pixel")
+        rest(3); shot("gallery-search")
+        // The icon of the app has the same name.
+        let named = home.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Pixel Weather'")).allElementsBoundByIndex
+        guard let row = named.last(where: { $0.elementType != .icon && $0.isHittable }) else { print(home.debugDescription); return XCTFail("not in the list") }
+        row.tap()
+        rest(5); shot("gallery-medium")
+        if large {
+            home.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).press(forDuration: 0.05, thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+            rest(3); shot("gallery-large")
+        }
+        let adds = home.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).allElementsBoundByIndex
+        guard let add = adds.last(where: { $0.isHittable }) else { print(home.debugDescription); return XCTFail("no button to add it") }
+        add.tap()
         rest(2)
         let done = home.buttons["Done"]
         if done.waitForExistence(timeout: 4) { done.tap() } else { XCUIDevice.shared.press(.home) }

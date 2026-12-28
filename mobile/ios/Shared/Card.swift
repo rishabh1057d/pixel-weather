@@ -73,7 +73,7 @@ final class CardPlan {
         let wide = number.reduce(0) { $0 + ($1 == ":" ? 9 : $1 == "\u{00b0}" ? 15 : $1 == "-" ? 18 : 25) }
         ask.numbersLeft = Int32(258 - Double(wide) * scale)
         ask.numbersFoot = tall ? 80 : 66
-        ask.wordsRight = Int32(min(Int(ask.numbersLeft) - 24, max(name.count * 9, hello.count * 6, more.count * 5) + 24))
+        ask.wordsRight = Int32(min(Int(ask.numbersLeft) - 24, max(name.count * 9, hello.count * (name.isEmpty ? 8 : 6), more.count * 5) + 24))
         ask.wordsFoot = more.isEmpty ? 54 : 70
         if bare { ask.numbersLeft = 276; ask.numbersFoot = 0; ask.wordsRight = 0; ask.wordsFoot = 0 }
         ask.rows = Int32(tall ? PIXEL_TALL : 129)
